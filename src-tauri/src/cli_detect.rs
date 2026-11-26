@@ -13,7 +13,6 @@ use crate::spawn::resolve_command;
 pub struct LaunchInfo {
     pub command: String,
     pub args: Vec<String>,
-    pub resolved: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -40,7 +39,6 @@ fn terminal_tool() -> ToolInfo {
         launch: LaunchInfo {
             command: "cmd".into(),
             args: Vec::new(),
-            resolved: true,
         },
         capabilities: Capabilities::default(),
         custom: false,
@@ -63,11 +61,10 @@ fn terminal_tool() -> ToolInfo {
         id: "terminal".into(),
         label: "Terminal".into(),
         command: command.clone(),
-        path: path.clone(),
+        path,
         launch: LaunchInfo {
             command,
             args: Vec::new(),
-            resolved: true,
         },
         capabilities: Capabilities::default(),
         custom: false,
@@ -103,9 +100,11 @@ pub fn detect_tools(specs: &[CliSpec]) -> Vec<ToolInfo> {
         let capabilities = spec
             .capabilities
             .resolved(&spec.resume, &spec.sessions, &spec.artifacts);
-        let candidate = spec.bin.commands().into_iter().find_map(|command| {
-            resolve_command(&command).map(|path| (command, path))
-        });
+        let candidate = spec
+            .bin
+            .commands()
+            .into_iter()
+            .find_map(|command| resolve_command(&command).map(|path| (command, path)));
         match candidate {
             Some((command, path)) => tools.push(ToolInfo {
                 id: spec.id.clone(),
@@ -115,7 +114,6 @@ pub fn detect_tools(specs: &[CliSpec]) -> Vec<ToolInfo> {
                 launch: LaunchInfo {
                     command,
                     args: spec.bin.args.clone(),
-                    resolved: true,
                 },
                 capabilities,
                 custom: spec.custom,
@@ -132,7 +130,6 @@ pub fn detect_tools(specs: &[CliSpec]) -> Vec<ToolInfo> {
                     launch: LaunchInfo {
                         command,
                         args: spec.bin.args.clone(),
-                        resolved: false,
                     },
                     capabilities,
                     custom: spec.custom,
@@ -203,7 +200,6 @@ mod tests {
         let tools = detect_tools(&[spec]);
         let tool = tools.iter().find(|t| t.id == "my-agent").expect("custom");
         assert!(tool.path.is_empty());
-        assert!(!tool.launch.resolved);
         assert!(tool.custom);
     }
 

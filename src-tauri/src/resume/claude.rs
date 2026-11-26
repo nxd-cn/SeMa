@@ -5,10 +5,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::fsutil::{dir_has_session_files, mtime_ms, sort_newest_first};
-use super::paths::{cwd_path_candidates, home_or, path_resolve, path_to_string};
+use super::paths::{cwd_path_candidates, home_or, path_to_string};
+#[cfg(test)]
+use super::paths::path_resolve;
 use super::types::SessionEntry;
 
 /// Claude project id: abs path with non-alphanumeric → `-`
+#[cfg(test)]
 pub fn encode_claude_project_id(cwd: &str) -> String {
     path_to_string(&path_resolve(cwd))
         .chars()

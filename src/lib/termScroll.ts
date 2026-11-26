@@ -6,12 +6,12 @@
  * treats it as a user scroll and sets ydisp → 0 (jump to top of history).
  */
 
-export type TermScrollSnapshot = {
+type TermScrollSnapshot = {
   viewportY: number;
   atBottom: boolean;
 };
 
-export type BufferScrollLike = {
+type BufferScrollLike = {
   viewportY: number;
   baseY: number;
 };
@@ -25,7 +25,7 @@ export function captureTermScroll(buf: BufferScrollLike): TermScrollSnapshot {
   };
 }
 
-export type TermScrollTarget = {
+type TermScrollTarget = {
   scrollToBottom: () => void;
   scrollToLine: (line: number) => void;
 };

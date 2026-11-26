@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { DEFAULT_SPLIT_RATIO, type PanePreview } from "../lib/panePreview";
 
-export const MIN_SPLIT_RATIO = 0.25;
-export const MAX_SPLIT_RATIO = 0.75;
+const MIN_SPLIT_RATIO = 0.25;
+const MAX_SPLIT_RATIO = 0.75;
 
-export function clampSplitRatio(ratio: number): number {
+function clampSplitRatio(ratio: number): number {
   if (!Number.isFinite(ratio)) return DEFAULT_SPLIT_RATIO;
   return Math.min(MAX_SPLIT_RATIO, Math.max(MIN_SPLIT_RATIO, ratio));
 }
 
-export function splitRatioFromPointer(
+function splitRatioFromPointer(
   clientX: number,
   containerLeft: number,
   containerWidth: number
@@ -18,7 +18,7 @@ export function splitRatioFromPointer(
   return clampSplitRatio((clientX - containerLeft) / containerWidth);
 }
 
-export function previewHeaderTitle(
+function previewHeaderTitle(
   preview: Exclude<PanePreview, null>
 ): string {
   if (preview.kind === "link") {

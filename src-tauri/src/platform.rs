@@ -1,5 +1,6 @@
 //! Platform-specific PATH enrichment and identity helpers.
 
+#[cfg(not(windows))]
 use std::env;
 use std::path::{Path, PathBuf};
 
@@ -58,8 +59,6 @@ pub fn folder_name(cwd: &str) -> String {
         .unwrap_or("home")
         .to_string()
 }
-
-pub const WINDOWS_AUMID: &str = "com.sema.app";
 
 #[cfg(all(test, not(windows)))]
 mod tests {

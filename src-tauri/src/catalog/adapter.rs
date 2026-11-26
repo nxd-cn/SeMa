@@ -21,10 +21,10 @@ pub fn native_id<'a>(spec: &'a CliSpec) -> Option<&'a str> {
 }
 
 pub fn trust_args_for(catalog: &CatalogRuntime, cli_id: &str) -> Vec<String> {
-    match catalog.spec(cli_id) {
-        Some(spec) => spec.trust_args.clone(),
-        None => crate::trust_args::trust_args_for(cli_id),
-    }
+    catalog
+        .spec(cli_id)
+        .map(|spec| spec.trust_args.clone())
+        .unwrap_or_default()
 }
 
 pub fn launch_args_for(catalog: &CatalogRuntime, cli_id: &str, resume_args: &[String]) -> Vec<String> {

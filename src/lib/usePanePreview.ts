@@ -10,17 +10,17 @@ import {
 } from "./panePreview";
 import { pathToFileUrl } from "./pathToFileUrl";
 
-export function isDocDirty(preview: PanePreview): boolean {
+function isDocDirty(preview: PanePreview): boolean {
   return preview?.kind === "doc" && preview.dirty;
 }
 
-export function shouldForceClosePreview(
+function shouldForceClosePreview(
   cliSessionId: string | null | undefined,
 ): boolean {
   return !cliSessionId;
 }
 
-export function previewErrorMessage(err: unknown): string {
+function previewErrorMessage(err: unknown): string {
   if (typeof err === "string") return err;
   if (err instanceof Error && err.message) return err.message;
   return String(err);
@@ -31,7 +31,7 @@ type ConfirmOpts = {
   confirm: (message: string) => boolean;
 };
 
-export function canReplacePreview(
+function canReplacePreview(
   preview: PanePreview,
   opts: ConfirmOpts,
 ): boolean {
@@ -39,7 +39,7 @@ export function canReplacePreview(
   return confirmDiscardUnsaved(isDocDirty(preview), opts.confirm);
 }
 
-export function closePreview(
+function closePreview(
   preview: PanePreview,
   opts: ConfirmOpts,
 ): PanePreview {
@@ -47,7 +47,7 @@ export function closePreview(
   return null;
 }
 
-export function openDocErrorPreview(
+function openDocErrorPreview(
   prev: PanePreview,
   path: string,
   error: string,
@@ -57,12 +57,12 @@ export function openDocErrorPreview(
   return { ...opened, error };
 }
 
-export function applyDocText(preview: PanePreview, text: string): PanePreview {
+function applyDocText(preview: PanePreview, text: string): PanePreview {
   if (preview?.kind !== "doc") return preview;
   return { ...preview, text, dirty: true, error: undefined };
 }
 
-export function applyDocMode(
+function applyDocMode(
   preview: PanePreview,
   mode: "preview" | "edit",
 ): PanePreview {
@@ -70,7 +70,7 @@ export function applyDocMode(
   return { ...preview, mode };
 }
 
-export function applySplitRatio(
+function applySplitRatio(
   preview: PanePreview,
   splitRatio: number,
 ): PanePreview {
@@ -78,12 +78,12 @@ export function applySplitRatio(
   return { ...preview, splitRatio };
 }
 
-export function applyDocSaved(preview: PanePreview): PanePreview {
+function applyDocSaved(preview: PanePreview): PanePreview {
   if (preview?.kind !== "doc") return preview;
   return { ...preview, dirty: false, error: undefined };
 }
 
-export function applyDocSaveError(
+function applyDocSaveError(
   preview: PanePreview,
   error: string,
 ): PanePreview {
@@ -91,12 +91,12 @@ export function applyDocSaveError(
   return { ...preview, error };
 }
 
-export function applyLinkLoadError(preview: PanePreview): PanePreview {
+function applyLinkLoadError(preview: PanePreview): PanePreview {
   if (preview?.kind !== "link") return preview;
   return { ...preview, loadError: true };
 }
 
-export function paneWebviewVisibleArgs(
+function paneWebviewVisibleArgs(
   paneId: string,
   visible: boolean,
   preview: PanePreview,
@@ -105,7 +105,7 @@ export function paneWebviewVisibleArgs(
   return { id: paneId, visible };
 }
 
-export function shouldClosePaneWebviewOnChange(
+function shouldClosePaneWebviewOnChange(
   prev: PanePreview,
   next: PanePreview,
 ): boolean {

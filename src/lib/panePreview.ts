@@ -35,7 +35,7 @@ export function isHtmlPath(path: string): boolean {
   return ext === ".html" || ext === ".htm";
 }
 
-export function defaultDocMode(path: string): "preview" | "edit" {
+function defaultDocMode(path: string): "preview" | "edit" {
   return isMarkdownPath(path) ? "preview" : "edit";
 }
 

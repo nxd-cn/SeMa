@@ -16,7 +16,6 @@ mod pty;
 mod resume;
 mod spawn;
 mod state;
-mod trust_args;
 mod webview_cache;
 
 use std::sync::Arc;
@@ -26,7 +25,6 @@ use tauri::{Emitter, Manager};
 use crate::badge::apply_badge;
 use crate::cli_detect::detect_tools;
 use crate::platform::enrich_path_for_gui_launch;
-use crate::prefs::write_cli_cache;
 use crate::pty::kill_all;
 use crate::state::AppState;
 use crate::webview_cache::bust_if_version_changed;
@@ -80,7 +78,6 @@ pub fn run() {
                     *state.catalog.lock() = runtime.clone();
                 }
                 let mut tools = detect_tools(&specs);
-                let _ = write_cli_cache(&handle, &tools);
                 if let Some(state) = handle.try_state::<AppState>() {
                     *state.tools.lock() = tools.clone();
                 }
@@ -100,7 +97,6 @@ pub fn run() {
                         runtime.apply_remote(fetched.file, checked_at);
                         specs = runtime.specs().to_vec();
                         tools = detect_tools(&specs);
-                        let _ = write_cli_cache(&handle, &tools);
                         if let Some(state) = handle.try_state::<AppState>() {
                             *state.catalog.lock() = runtime.clone();
                             *state.tools.lock() = tools;

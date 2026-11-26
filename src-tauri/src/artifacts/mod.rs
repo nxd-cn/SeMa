@@ -8,8 +8,7 @@ pub mod opencode;
 pub mod pi;
 pub mod types;
 
-pub use extract::{collect_from_texts, is_doc_path, normalize_path_key};
-pub use types::{ArtifactsResult, DocArtifact, LinkArtifact};
+pub use types::ArtifactsResult;
 
 use std::path::Path;
 

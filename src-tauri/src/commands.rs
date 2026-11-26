@@ -17,10 +17,10 @@ use crate::cli_detect::{detect_tools, sort_tools_by_usage, tool_for_id, ToolInfo
 use crate::fs_text;
 use crate::git;
 use crate::platform::{folder_name, home_dir};
-use crate::prefs::{load_prefs, merge_prefs, save_prefs, write_cli_cache, PrefsWithHome};
+use crate::prefs::{load_prefs, merge_prefs, save_prefs, PrefsWithHome};
 use crate::pty::{self, new_session_id};
 use crate::resume::ResumeOpts;
-use crate::spawn::{build_launch_plan, LaunchMode, ShellKind};
+use crate::spawn::{build_tool_target, ShellKind};
 use crate::state::AppState;
 use tauri::Emitter;
 
@@ -82,7 +82,6 @@ fn refresh_tools(app: &AppHandle, state: &AppState) -> Vec<ToolInfo> {
         catalog.specs().to_vec()
     };
     let tools = detect_tools(&specs);
-    let _ = write_cli_cache(app, &tools);
     *state.tools.lock() = tools.clone();
     tools
 }
@@ -104,7 +103,7 @@ pub async fn prefs_set(
     let prefs = merge_prefs(load_prefs(&app), &partial);
     save_prefs(&app, &prefs)?;
 
-    let touches_catalog = ["customTools", "launchMode", "defaultShell", "remoteCatalogEnabled"]
+    let touches_catalog = ["customTools", "defaultShell", "remoteCatalogEnabled"]
         .iter()
         .any(|key| partial.get(*key).is_some());
     if touches_catalog {
@@ -115,7 +114,6 @@ pub async fn prefs_set(
             catalog.specs().to_vec()
         };
         let tools = detect_tools(&specs);
-        let _ = write_cli_cache(&app, &tools);
         *state.tools.lock() = tools;
         let _ = app.emit("catalog:updated", state.catalog.lock().status());
     }
@@ -274,12 +272,10 @@ pub async fn session_create(
         120,
         40,
         &catalog,
-        LaunchMode::parse(&prefs.launch_mode),
         ShellKind::parse(&prefs.default_shell),
         &launch_extra,
     )?;
 
-    prefs.last = Some(serde_json::json!({ "cwd": cwd, "cliId": cli_id }));
     *prefs.cli_counts.entry(cli_id.clone()).or_insert(0) += 1;
     save_prefs(&app, &prefs)?;
 
@@ -310,17 +306,16 @@ fn spawn_tool_session(
     cols: u16,
     rows: u16,
     catalog: &CatalogRuntime,
-    mode: LaunchMode,
     shell: ShellKind,
     extra_args: &[String],
 ) -> Result<(), String> {
     let args = adapter::launch_args_for(catalog, cli_id, extra_args);
-    let plan = build_launch_plan(tool, mode, shell, &args);
+    let target = build_tool_target(tool, shell, &args);
     pty::spawn_session(
         app.clone(),
         state.pty.clone(),
         id.to_string(),
-        &plan.target,
+        &target,
         cwd,
         cols,
         rows,
@@ -339,11 +334,10 @@ fn spawn_plain(
     cols: u16,
     rows: u16,
     catalog: &CatalogRuntime,
-    mode: LaunchMode,
     shell: ShellKind,
 ) -> Result<(), String> {
     spawn_tool_session(
-        app, state, id, tool, cli_id, cwd, cols, rows, catalog, mode, shell, &[],
+        app, state, id, tool, cli_id, cwd, cols, rows, catalog, shell, &[],
     )
 }
 
@@ -370,7 +364,6 @@ pub async fn session_respawn(
         .ok_or_else(|| format!("未找到 CLI: {cli_id}"))?;
     let catalog = state.catalog.lock().clone();
     let prefs = load_prefs(&app);
-    let launch_mode = LaunchMode::parse(&prefs.launch_mode);
     let shell = ShellKind::parse(&prefs.default_shell);
 
     let claimed = state.claims.lock().claimed_ids(&cli_id, &cwd, Some(&id));
@@ -409,7 +402,6 @@ pub async fn session_respawn(
         pty_cols,
         pty_rows,
         &catalog,
-        launch_mode,
         shell,
         &selection.args,
     );
@@ -439,7 +431,6 @@ pub async fn session_respawn(
                     pty_cols,
                     pty_rows,
                     &catalog,
-                    launch_mode,
                     shell,
                 )
                 .is_ok()

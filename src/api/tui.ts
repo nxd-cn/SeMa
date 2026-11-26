@@ -23,17 +23,16 @@ import {
 const isMac = navigator.userAgent.includes("Mac");
 const isWin = navigator.userAgent.includes("Windows");
 
-export type Capabilities = {
+type Capabilities = {
   resume: boolean;
   resumeById: boolean;
   sessionBinding: boolean;
   artifacts: boolean;
 };
 
-export type LaunchInfo = {
+type LaunchInfo = {
   command: string;
   args: string[];
-  resolved: boolean;
 };
 
 export type ToolInfo = {
@@ -68,23 +67,21 @@ export type CatalogStatus = {
   error?: string;
 };
 
-export type Prefs = {
+type Prefs = {
   sidebarWidth: number;
   sidebarCollapsed: boolean;
-  last: { cwd: string; cliId: string } | null;
   cliCounts: Record<string, number>;
   split: unknown;
   layout: unknown;
   homeDir: string;
   docFontSize?: number;
   termFontSize?: number;
-  launchMode?: "shell" | "direct";
   defaultShell?: string;
   remoteCatalogEnabled?: boolean;
   customTools?: CustomTool[];
 };
 
-export type CreateResult = {
+type CreateResult = {
   id: string;
   label: string;
   canResume: boolean;

@@ -3,8 +3,8 @@ import { tui } from "../api/tui";
 import { linkPreviewHoldLabel } from "../lib/artifactDropdownPlace";
 import { boundsReady, domRectToLogical } from "../lib/paneWebviewBounds";
 
-export const LINK_OPEN_EXTERNAL_LABEL = "在系统浏览器打开";
-export const LINK_LOAD_ERROR_MESSAGE = "无法在栏内打开此链接";
+const LINK_OPEN_EXTERNAL_LABEL = "在系统浏览器打开";
+const LINK_LOAD_ERROR_MESSAGE = "无法在栏内打开此链接";
 
 type Props = {
   paneId: string;

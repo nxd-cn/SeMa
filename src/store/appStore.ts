@@ -3,7 +3,7 @@ import type { ToolInfo } from "../api/tui";
 import { DEFAULT_DOC_FONT_SIZE, DEFAULT_TERM_FONT_SIZE } from "../lib/docFontZoom";
 import type { GroupState, PaneState } from "./types";
 
-export type ToastItem = { groupId: string; label: string };
+type ToastItem = { groupId: string; label: string };
 
 type AppStore = {
   tools: ToolInfo[];
@@ -213,7 +213,7 @@ export function unreadGroupCount(state: {
   return state.groups.reduce((n, g) => n + (g.unread ? 1 : 0), 0);
 }
 
-export function folderName(cwd: string): string {
+function folderName(cwd: string): string {
   const norm = String(cwd || "").replace(/[\\/]+$/, "");
   const parts = norm.split(/[/\\]/);
   return parts[parts.length - 1] || "home";

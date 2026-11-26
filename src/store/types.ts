@@ -26,15 +26,3 @@ export type GroupState = {
   busy?: boolean;
 };
 
-export type LayoutSnap = {
-  groups: {
-    customTitle?: string | null;
-    panes: {
-      cwd: string;
-      cliId: string;
-      flex: number;
-      cliSessionId?: string | null;
-    }[];
-  }[];
-  activeGroupIndex: number;
-};

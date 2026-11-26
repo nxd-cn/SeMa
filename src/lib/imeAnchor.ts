@@ -8,19 +8,19 @@
  * Adapted from the MIT-licensed approach in xterm-ime-anchor (msdshsk).
  */
 
-export type ImeAnchorHit = { col: number; row: number };
+type ImeAnchorHit = { col: number; row: number };
 
 type BufferLineLike = {
   length: number;
   getCell: (x: number) => { isInverse: () => boolean | number } | null | undefined;
 };
 
-export type BufferLike = {
+type BufferLike = {
   viewportY: number;
   getLine: (y: number) => BufferLineLike | null | undefined;
 };
 
-export type ImeAnchorOptions = {
+type ImeAnchorOptions = {
   onAnchor?: (info: {
     source: "heuristic" | "hardware";
     col: number;
@@ -30,10 +30,10 @@ export type ImeAnchorOptions = {
   requireIsolatedCell?: boolean;
 };
 
-export type ImeAnchorHandle = { detach: () => void };
+type ImeAnchorHandle = { detach: () => void };
 
 /** Minimal Terminal surface used by the anchor (avoids coupling to xterm types). */
-export type ImeAnchorTerminal = {
+type ImeAnchorTerminal = {
   element: HTMLElement | null | undefined;
   cols: number;
   rows: number;
@@ -43,7 +43,7 @@ export type ImeAnchorTerminal = {
   onRender?: (cb: () => void) => { dispose: () => void };
 };
 
-export function findIsolatedInverseCell(
+function findIsolatedInverseCell(
   buf: BufferLike,
   rows: number,
   requireIsolatedCell: boolean

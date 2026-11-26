@@ -9,7 +9,7 @@
  * non-blink on render (also covers ATT610 blink mode 12).
  */
 
-export type InkCursorLockTerminal = {
+type InkCursorLockTerminal = {
   options: {
     /** Matches xterm `ITerminalOptions` (optional until set). */
     cursorStyle?: string;
@@ -24,14 +24,14 @@ export type InkCursorLockTerminal = {
   onRender: (callback: () => void) => { dispose: () => void };
 };
 
-export function inkHardwareCursorDrifted(opts: {
+function inkHardwareCursorDrifted(opts: {
   cursorStyle?: string;
   cursorBlink?: boolean;
 }): boolean {
   return opts.cursorStyle !== "bar" || !!opts.cursorBlink;
 }
 
-export function applyInkHardwareCursorLock(opts: {
+function applyInkHardwareCursorLock(opts: {
   cursorStyle?: string;
   cursorBlink?: boolean;
 }): { cursorStyle: "bar"; cursorBlink: false } {
@@ -40,7 +40,7 @@ export function applyInkHardwareCursorLock(opts: {
   return { cursorStyle: "bar", cursorBlink: false };
 }
 
-export type InkCursorLockHandle = { detach: () => void };
+type InkCursorLockHandle = { detach: () => void };
 
 export function attachInkHardwareCursorLock(
   term: InkCursorLockTerminal

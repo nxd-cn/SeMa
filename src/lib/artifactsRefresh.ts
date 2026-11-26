@@ -36,9 +36,4 @@ export function artifactsScopeKey(pane: ArtifactsCollectPane): string {
   return `${id}:pending`;
 }
 
-/** @deprecated use artifactsCollectReady */
-export function artifactsBaselineReady(
-  sinceSeq: number | null | undefined,
-): sinceSeq is number {
-  return typeof sinceSeq === "number";
-}
+

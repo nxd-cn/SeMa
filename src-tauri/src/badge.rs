@@ -32,14 +32,6 @@ pub fn clamp_badge_count(n: i64) -> i32 {
     (n.min(99)) as i32
 }
 
-pub fn badge_description(n: i32) -> String {
-    if n <= 0 {
-        String::new()
-    } else {
-        format!("{n} 个未读")
-    }
-}
-
 /// Build 32×32 RGBA for Windows taskbar overlay. Empty when count clamps to 0.
 pub fn overlay_rgba_for_count(n: i64) -> Vec<u8> {
     let c = clamp_badge_count(n);
@@ -182,13 +174,6 @@ mod tests {
         assert_eq!(clamp_badge_count(-1), 0);
         assert_eq!(clamp_badge_count(5), 5);
         assert_eq!(clamp_badge_count(200), 99);
-    }
-
-    #[test]
-    fn description() {
-        assert_eq!(badge_description(0), "");
-        assert_eq!(badge_description(2), "2 个未读");
-        assert_eq!(badge_description(99), "99 个未读");
     }
 
     #[test]

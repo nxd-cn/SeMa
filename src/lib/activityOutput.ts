@@ -1,7 +1,7 @@
 /**
  * Strip OSC/CSI and other controls so busy-pulse ignores cursor/spinner redraws.
  */
-export function stripTerminalControls(data: string): string {
+function stripTerminalControls(data: string): string {
   return String(data || "")
     .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?/g, "")
     .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")

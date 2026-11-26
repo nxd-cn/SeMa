@@ -1,7 +1,7 @@
-export type LogicalBounds = { x: number; y: number; w: number; h: number };
+type LogicalBounds = { x: number; y: number; w: number; h: number };
 
 /** Minimum logical side before creating a child webview (WKWebView panics / nil NSURL with 0×0). */
-export const MIN_WEBVIEW_SIDE = 8;
+const MIN_WEBVIEW_SIDE = 8;
 
 function snapLogical(n: number, dpr: number): number {
   return Math.round(n * dpr) / dpr;

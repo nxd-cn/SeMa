@@ -11,6 +11,7 @@ use super::paths::{cwd_path_candidates, home_or};
 use super::types::SessionEntry;
 
 /// MD5 of path.resolve(cwd) — matches ~/.cursor/chats/<hash>/ layout.
+#[cfg(test)]
 pub fn cursor_workspace_hash(cwd: &str) -> String {
     cursor_workspace_hashes(cwd)
         .into_iter()
@@ -31,58 +32,6 @@ pub fn cursor_workspace_hashes(cwd: &str) -> Vec<String> {
         }
     }
     out
-}
-
-fn find_store_db(dir: &Path, depth: u32) -> bool {
-    if depth > 3 || !dir.exists() {
-        return false;
-    }
-    let Ok(entries) = fs::read_dir(dir) else {
-        return false;
-    };
-    for e in entries.flatten() {
-        let name = e.file_name();
-        let p = e.path();
-        if name == "store.db" {
-            return true;
-        }
-        if p.is_dir() && find_store_db(&p, depth + 1) {
-            return true;
-        }
-    }
-    false
-}
-
-/// Global Cursor presence (legacy helper; `can_resume` uses cwd-scoped list).
-pub fn has_cursor_sessions(home_dir: Option<&Path>) -> bool {
-    let home = home_or(home_dir);
-    let roots = [
-        home.join(".cursor").join("chats"),
-        home.join(".cursor").join("acp-sessions"),
-        home.join(".config").join("cursor").join("chats"),
-    ];
-    if roots.iter().any(|r| find_store_db(r, 0)) {
-        return true;
-    }
-    let projects = home.join(".cursor").join("projects");
-    if !projects.exists() {
-        return false;
-    }
-    let Ok(entries) = fs::read_dir(&projects) else {
-        return false;
-    };
-    for e in entries.flatten() {
-        let transcripts = e.path().join("agent-transcripts");
-        if !transcripts.exists() {
-            continue;
-        }
-        if let Ok(t) = fs::read_dir(&transcripts) {
-            if t.flatten().next().is_some() {
-                return true;
-            }
-        }
-    }
-    false
 }
 
 /// Only directories that contain `store.db` (empty create-chat shells excluded).

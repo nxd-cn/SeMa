@@ -121,7 +121,6 @@ pub struct ToolInfo {
 }
 
 pub struct LaunchSpec {
-    pub kind: LaunchKind,        // Direct | Shell
     pub command: String,         // 实际命令，如 agent / cursor-agent
     pub args: Vec<String>,
     pub shell: Option<ShellKind>, // 可选覆盖默认 shell
@@ -224,7 +223,6 @@ Prefs 新增：
 
 ```json
 {
-  "launchMode": "shell",
   "defaultShell": "auto",
   "remoteCatalogEnabled": true,
   "customTools": [
@@ -322,7 +320,7 @@ https://github.com/nxd-cn/SeMa/releases/download/catalog/cli-catalog.json.sig
 - ↻ 显示条件改为 `capabilities.resume`，不再按 `cliId` 硬编码。
 - 产物图标显示条件改为 `capabilities.artifacts`。
 - CLI 选择器增加“自定义命令”入口。
-- 设置页增加：启动模式（shell / direct）、默认 shell（auto / cmd / powershell）、远程 catalog 开关、手动检查更新。
+- 设置页增加：默认 shell（auto / cmd / powershell）、远程 catalog 开关、手动检查更新。
 - 保持 `cliId` 稳定，`prefs.layout` 不需迁移。
 
 ## 10. 现有 7 个 CLI 迁移
@@ -340,9 +338,9 @@ https://github.com/nxd-cn/SeMa/releases/download/catalog/cli-catalog.json.sig
 | 文件 | 改动 |
 |------|------|
 | `src-tauri/src/cli_detect.rs` | Catalog 加载、`LaunchSpec`、`Capabilities` |
-| `src-tauri/src/spawn.rs` | `build_shell_launch`、三平台转义、回退 |
+| `src-tauri/src/spawn.rs` | `build_tool_target`、三平台转义 |
 | `src-tauri/src/commands.rs` | 通过 registry 启动 / 续聊 / 产物；新增 catalog 命令 |
-| `src-tauri/src/prefs.rs` | `launchMode`、`defaultShell`、`customTools`、`remoteCatalogEnabled` |
+| `src-tauri/src/prefs.rs` | `defaultShell`、`customTools`、`remoteCatalogEnabled` |
 | `src-tauri/src/resume/*` | 保持 native；新增 spec 会话引擎 |
 | `src-tauri/src/artifacts/*` | 保持 native；spec 产物复用 extract |
 | `src-tauri/src/catalog/*` | 新增：spec、registry、remote、sign、validate |
@@ -393,8 +391,7 @@ https://github.com/nxd-cn/SeMa/releases/download/catalog/cli-catalog.json.sig
 
 | 风险 | 缓解 |
 |------|------|
-| shell wrapper 导致进程树不干净 | 已知 CLI 用绝对路径 + `exec`；Windows `taskkill /T` |
-| alias 与 `exec` 互斥 | `launch.mode` 区分 direct / shell |
+| shell wrapper 导致进程树不干净 | 只传命令名；Windows `taskkill /T` |
 | cmd 不支持 PowerShell 函数 | 提供 `defaultShell` 选择，UI 提示 |
 | shell rc 改变 PATH / 代理 / locale | 这是目的；保留 `TERM` / `COLORTERM` / `PYTHONUTF8` 注入 |
 | 远程 catalog 被篡改 | ed25519 签名 + 字段白名单 + 禁降级 |
@@ -415,7 +412,7 @@ https://github.com/nxd-cn/SeMa/releases/download/catalog/cli-catalog.json.sig
 
 - `catalog/`：声明式 spec、能力推导、校验、native/spec 分发、通用会话扫描、签名远程拉取与缓存。
 - `spawn.rs`：shell-first 启动；Windows `cmd` 默认 / PowerShell 可选；macOS `$SHELL`。启动命令走 shell 的命令模式（`cmd /c` / `$SHELL -ilc`），**命令行不回显**；**只传命令名，不使用 `where`/`which` 解析出的绝对路径**（例如 `opencode`，不是 `C:\...\opencode.cmd`）。
-- `prefs`：`launchMode`、`defaultShell`、`customTools`、`remoteCatalogEnabled`。
+- `prefs`：`defaultShell`、`customTools`、`remoteCatalogEnabled`；已移除 `launchMode` / direct 直启路径。
 - `commands`：`catalog_status` / `catalog_check_update`；session 创建 / ↻ / discover / follow / artifacts 走 registry。
 - 前端：CLI 选择器支持自定义命令、会话目录、`--continue` / `--resume {id}`；按 capabilities 显示 ↻ 与产物；适配版本与检查更新入口。
 - CI：`.github/workflows/catalog.yml`、`scripts/sign-catalog.mjs`、`scripts/validate-catalog.mjs`。

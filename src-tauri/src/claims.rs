@@ -2,8 +2,6 @@
 
 use std::collections::{HashMap, HashSet};
 
-use parking_lot::Mutex;
-
 #[derive(Default)]
 pub struct ClaimState {
     by_key: HashMap<String, HashSet<String>>,
@@ -134,4 +132,3 @@ impl ClaimState {
     }
 }
 
-pub type SharedClaims = Mutex<ClaimState>;

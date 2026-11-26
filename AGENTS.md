@@ -16,7 +16,7 @@
 | 区域 | Windows 要点 | macOS 要点 |
 |------|----------------|------------|
 | PATH / 探测 | `where`；优先 `.cmd/.exe/.bat` | `which`；Homebrew 常在 `/opt/homebrew/bin` |
-| Spawn | 默认 shell-first：`cmd /d /s /c "<命令名> ..."`（**无回显**；不用 `where` 的 `.cmd` 绝对路径）；`launchMode=direct` 才用解析路径 | 默认 shell-first：`$SHELL -ilc '<命令名> ...'`（**无回显**）；alias 不 `exec` |
+| Spawn | 默认 shell-first：`cmd /d /s /c "<命令名> ..."`（**无回显**；不用 `where` 的 `.cmd` 绝对路径） | 默认 shell-first：`$SHELL -ilc '<命令名> ...'`（**无回显**）；alias 不 `exec` |
 | CLI catalog | `src-tauri/resources/cli-catalog.json`；远程签名覆盖；缓存 `%APPDATA%/com.sema.app/catalog.*` | 同左；缓存 `~/Library/Application Support/com.sema.app/catalog.*` |
 | 用户数据（SeMa） | `%APPDATA%/com.sema.app/`（Tauri app data） | `~/Library/Application Support/com.sema.app/` |
 | 任务栏 / Dock | AUMID / identifier `com.sema.app`；`icon.ico` / 满幅 `icon.png`（勿加透明边） | Dock 用带边距的 `icon.icns`（源 `icon-mac.png`：内容约 86% + 透明外边距，避免比别的 App 大一圈）。**不要**用满幅 `icon.png` 直接 `tauri icon` 覆盖 `.icns`；重做 icns：`magick icon.png -background none -gravity center -extent 116.279% PNG32:icon-mac.png`，再 `iconutil` 打进 `icon.icns`。换标后须重编 |
@@ -54,7 +54,7 @@ cd src-tauri && cargo test
 | PTY | `src-tauri/src/pty.rs` | portable-pty 会话表与事件推送 |
 | Git | `src-tauri/src/git.rs` | 只读当前分支（失败恒为 `~`） |
 | Catalog | `src-tauri/src/catalog/` + `resources/cli-catalog.json` | 声明式 CLI 清单、能力、签名远程更新 |
-| Detect / Spawn / Trust | `cli_detect.rs` / `spawn.rs` / `trust_args.rs` | 探测、启动、授信 argv |
+| Detect / Spawn | `cli_detect.rs` / `spawn.rs` | 探测、启动（授信参数在 catalog spec） |
 | Resume | `src-tauri/src/resume/` | 各 CLI 历史探测与续聊 argv |
 | Mac 顶栏原生 | `mac_traffic_lights.rs` + `tauri.macos.conf.json` | Overlay、钉红绿灯、绿钮沉浸缩放（非 Spaces） |
 
@@ -111,7 +111,7 @@ cd src-tauri && cargo test
 
 - `sidebarWidth`、`sidebarCollapsed`
 - `layout` / 旧 `split`、`last`、`cliCounts`
-- `launchMode`（`shell` / `direct`）、`defaultShell`（`auto` / `cmd` / `powershell` / `zsh` / `bash`）、`customTools`、`remoteCatalogEnabled`
+- `defaultShell`（`auto` / `cmd` / `powershell` / `zsh` / `bash`）、`customTools`、`remoteCatalogEnabled`
 
 ## 产品约定（改 UI / 会话时遵守）
 

@@ -22,12 +22,12 @@ export function isCurrentArtifactsRequest(
   return requestId === latestId;
 }
 
-export type ArtifactsQuery = ArtifactsCollectPane & {
+type ArtifactsQuery = ArtifactsCollectPane & {
   cliId: string;
   cwd: string;
 };
 
-export type ArtifactsRefreshOutcome =
+type ArtifactsRefreshOutcome =
   | { kind: "unbound" }
   | { kind: "no-baseline" }
   | { kind: "throttled" }

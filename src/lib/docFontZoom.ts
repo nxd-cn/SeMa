@@ -2,8 +2,8 @@ import { wheelDeltaPixels } from "./horizontalWheel";
 
 /** Base font size for xterm session panes (px). */
 export const DEFAULT_TERM_FONT_SIZE = 11;
-export const MIN_TERM_FONT_SIZE = 8;
-export const MAX_TERM_FONT_SIZE = 24;
+const MIN_TERM_FONT_SIZE = 8;
+const MAX_TERM_FONT_SIZE = 24;
 
 export function clampTermFontSize(size: number): number {
   if (!Number.isFinite(size)) return DEFAULT_TERM_FONT_SIZE;
@@ -15,8 +15,8 @@ export function clampTermFontSize(size: number): number {
 
 /** Base font size for pane doc editor / markdown preview (px). */
 export const DEFAULT_DOC_FONT_SIZE = 13;
-export const MIN_DOC_FONT_SIZE = 10;
-export const MAX_DOC_FONT_SIZE = 28;
+const MIN_DOC_FONT_SIZE = 10;
+const MAX_DOC_FONT_SIZE = 28;
 
 export function clampDocFontSize(size: number): number {
   if (!Number.isFinite(size)) return DEFAULT_DOC_FONT_SIZE;
@@ -30,7 +30,7 @@ export function clampDocFontSize(size: number): number {
  * Win: Ctrl+wheel.
  * Mac: ⌘+wheel, ⌃+wheel, or trackpad pinch (WebKit sets ctrlKey on pinch).
  */
-export function isDocFontZoomWheel(
+function isDocFontZoomWheel(
   ev: Pick<WheelEvent, "ctrlKey" | "metaKey" | "altKey">,
   isMac: boolean,
 ): boolean {
@@ -81,6 +81,4 @@ function fontSizeStepFromWheel(
   return opts.clamp(current + step);
 }
 
-export function docFontZoomShortcutLabel(isMac: boolean): string {
-  return isMac ? "⌃+滚轮或双指捏合" : "Ctrl+滚轮";
-}
+

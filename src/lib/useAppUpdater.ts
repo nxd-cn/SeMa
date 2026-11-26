@@ -3,12 +3,12 @@ import { getVersion } from "@tauri-apps/api/app";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 
-export type UpdateOffer = {
+type UpdateOffer = {
   version: string;
   notes: string;
 };
 
-export type UpdateProgress = {
+type UpdateProgress = {
   downloaded: number;
   total: number;
   /** 0–100 when total known; otherwise null. */

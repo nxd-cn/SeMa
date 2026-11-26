@@ -6,7 +6,7 @@ export type ScrollMetrics1D = {
   clientSize: number;
 };
 
-export type ScrollThumb1D = {
+type ScrollThumb1D = {
   visible: boolean;
   /** Thumb length along the track (px) */
   size: number;

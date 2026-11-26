@@ -15,7 +15,7 @@ type DedupeOpts = {
  * Armed for the whole composition + a short tail after compositionend.
  * Drops a second identical onData (or a single "asdasd" burst).
  */
-export function createCompositionCommitDedupe(opts?: DedupeOpts) {
+function createCompositionCommitDedupe(opts?: DedupeOpts) {
   const windowMs = opts?.windowMs ?? 100;
   const now = opts?.now ?? (() => performance.now());
   let live = false;
