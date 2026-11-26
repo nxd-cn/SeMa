@@ -33,6 +33,10 @@ thiserror = "2"
 tokio = { version = "1", features = ["time", "rt"] }
 tauri-plugin-updater = "2.10.1"
 tauri-plugin-process = "2.3.1"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "gzip"] }
+ed25519-dalek = "2"
+base64 = "0.22"
+semver = "1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

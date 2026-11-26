@@ -16,7 +16,8 @@
 | 区域 | Windows 要点 | macOS 要点 |
 |------|----------------|------------|
 | PATH / 探测 | `where`；优先 `.cmd/.exe/.bat` | `which`；Homebrew 常在 `/opt/homebrew/bin` |
-| Spawn | 无扩展名 shim → `cmd.exe /c`；有 `.cmd` 则直启 + args | 直接 `tool.path` + args |
+| Spawn | 默认 shell-first：`cmd /d /s /c "<命令名> ..."`（**无回显**；不用 `where` 的 `.cmd` 绝对路径）；`launchMode=direct` 才用解析路径 | 默认 shell-first：`$SHELL -ilc '<命令名> ...'`（**无回显**）；alias 不 `exec` |
+| CLI catalog | `src-tauri/resources/cli-catalog.json`；远程签名覆盖；缓存 `%APPDATA%/com.sema.app/catalog.*` | 同左；缓存 `~/Library/Application Support/com.sema.app/catalog.*` |
 | 用户数据（SeMa） | `%APPDATA%/com.sema.app/`（Tauri app data） | `~/Library/Application Support/com.sema.app/` |
 | 任务栏 / Dock | AUMID / identifier `com.sema.app`；`icon.ico` / 满幅 `icon.png`（勿加透明边） | Dock 用带边距的 `icon.icns`（源 `icon-mac.png`：内容约 86% + 透明外边距，避免比别的 App 大一圈）。**不要**用满幅 `icon.png` 直接 `tauri icon` 覆盖 `.icns`；重做 icns：`magick icon.png -background none -gravity center -extent 116.279% PNG32:icon-mac.png`，再 `iconutil` 打进 `icon.icns`。换标后须重编 |
 | 窗口顶栏 UI | 侧栏 `+` + 内容区 `#cli-toolbar`（折叠 + CLI） | Overlay 顶栏 `MacTitleBar`（`+` / 折叠 / CLI）；侧栏无 `+`、无 `#cli-toolbar`（`tauri.macos.conf.json`） |
@@ -52,6 +53,7 @@ cd src-tauri && cargo test
 | Commands | `src-tauri/src/commands.rs` | session / prefs / cli / dialog / badge / `git_branch` |
 | PTY | `src-tauri/src/pty.rs` | portable-pty 会话表与事件推送 |
 | Git | `src-tauri/src/git.rs` | 只读当前分支（失败恒为 `~`） |
+| Catalog | `src-tauri/src/catalog/` + `resources/cli-catalog.json` | 声明式 CLI 清单、能力、签名远程更新 |
 | Detect / Spawn / Trust | `cli_detect.rs` / `spawn.rs` / `trust_args.rs` | 探测、启动、授信 argv |
 | Resume | `src-tauri/src/resume/` | 各 CLI 历史探测与续聊 argv |
 | Mac 顶栏原生 | `mac_traffic_lights.rs` + `tauri.macos.conf.json` | Overlay、钉红绿灯、绿钮沉浸缩放（非 Spaces） |
@@ -93,6 +95,7 @@ cd src-tauri && cargo test
 ### Commands / events（常用）
 
 - `cli_list` / `prefs_get` / `prefs_set` / `dialog_pick_folder`
+- `catalog_status` / `catalog_check_update` → 内置 + 远程签名 catalog 状态
 - `session_create` → `{ id, label, canResume }`（默认新开会话，不自动续聊）
 - `session_respawn`（↻；失败则回退新会话）
 - `session_kill` / `session_write` / `session_resize` / `session_discover_cli_session`
@@ -108,6 +111,7 @@ cd src-tauri && cargo test
 
 - `sidebarWidth`、`sidebarCollapsed`
 - `layout` / 旧 `split`、`last`、`cliCounts`
+- `launchMode`（`shell` / `direct`）、`defaultShell`（`auto` / `cmd` / `powershell` / `zsh` / `bash`）、`customTools`、`remoteCatalogEnabled`
 
 ## 产品约定（改 UI / 会话时遵守）
 
@@ -127,7 +131,7 @@ cd src-tauri && cargo test
 ## 代码习惯
 
 - 前端 TypeScript + React；后端 Rust（CommonJS Electron 已退役）。
-- 新 CLI：`cli_detect.rs` CATALOG +（若可续聊）`resume/` +（若有授信 flag）`trust_args.rs`。
+- 新 CLI：优先加 `resources/cli-catalog.json` 的声明式 spec；（若存储复杂）再加 `resume/` native adapter；授信/续聊参数放 spec。
 - 设计稿：`docs/superpowers/specs/`；实现计划：`docs/superpowers/plans/`。
 - 分栏 `min-width: 240px`；host 未达约 20×5 格时不 fit / 不 resize。
 

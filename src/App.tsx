@@ -5,7 +5,12 @@ import {
   useRef,
   useState,
 } from "react";
-import { tui, type ToolInfo } from "./api/tui";
+import {
+  tui,
+  type CatalogStatus,
+  type CustomTool,
+  type ToolInfo,
+} from "./api/tui";
 import ActivityToast from "./components/ActivityToast";
 import CliToolbar from "./components/CliToolbar";
 import ContextMenu, { type ContextMenuState } from "./components/ContextMenu";
@@ -31,15 +36,10 @@ import {
 } from "./store/appStore";
 import type { PaneState } from "./store/types";
 
-const ACTIVITY_CLIS = new Set([
-  "claude",
-  "cursor",
-  "opencode",
-  "pi",
-  "codex",
-  "gemini",
-  "kimi",
-]);
+/** Every AI CLI pane pulses; Terminal never does. */
+function isActivityCli(cliId: string): boolean {
+  return !!cliId && cliId !== "terminal";
+}
 const IDLE_MS = 2500;
 /** After pulse ends, keep activityArmed so late tokens after a thinking gap can re-pulse. */
 const ARM_HOLD_MS = 5 * 60 * 1000;
@@ -120,6 +120,14 @@ export default function App() {
   const [cliModal, setCliModal] = useState<CliModalState>(null);
   const [confirm, setConfirm] = useState<ConfirmState>(null);
   const [ctxMenu, setCtxMenu] = useState<ContextMenuState>(null);
+  const [catalogStatus, setCatalogStatus] = useState<CatalogStatus | null>(null);
+  const [catalogChecking, setCatalogChecking] = useState(false);
+  const [customTools, setCustomTools] = useState<CustomTool[]>([]);
+  const [customLabel, setCustomLabel] = useState("");
+  const [customCommand, setCustomCommand] = useState("");
+  const [customContinue, setCustomContinue] = useState("--continue");
+  const [customResumeId, setCustomResumeId] = useState("");
+  const [customSessionsRoot, setCustomSessionsRoot] = useState("");
   const updater = useAppUpdater();
 
   const showConfirm = useCallback((message: string) => {
@@ -132,6 +140,107 @@ export default function App() {
     const n = unreadGroupCount(useAppStore.getState());
     void tui.setUnreadBadge(n);
   }, []);
+
+  const reloadTools = useCallback(async () => {
+    try {
+      const { tools: listed } = await tui.listCli();
+      useAppStore.getState().setTools(listed);
+    } catch {
+      /* keep the previous list */
+    }
+  }, []);
+
+  const saveCustomTools = useCallback(
+    async (next: CustomTool[]) => {
+      setCustomTools(next);
+      try {
+        await tui.setPrefs({ customTools: next });
+        await reloadTools();
+      } catch (err) {
+        alert(err instanceof Error ? err.message : String(err));
+        void reloadTools();
+      }
+    },
+    [reloadTools]
+  );
+
+  const addCustomTool = useCallback(async () => {
+    const label = customLabel.trim();
+    const command = customCommand.trim();
+    if (!label || !command) return;
+    const slug =
+      label
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "") || String(Date.now());
+    let id = `custom-${slug}`;
+    let suffix = 2;
+    while (customTools.some((tool) => tool.id === id)) {
+      id = `custom-${slug}-${suffix++}`;
+    }
+    const continueArg = customContinue.trim();
+    const resumeIdArg = customResumeId.trim();
+    const sessionsRoot = customSessionsRoot.trim();
+    const tool: CustomTool = {
+      id,
+      label,
+      command,
+      continueArgs: continueArg ? [continueArg] : [],
+      idArgs: resumeIdArg ? resumeIdArg.split(/\s+/) : [],
+      sessions: sessionsRoot
+        ? {
+            kind: "jsonl",
+            root: sessionsRoot,
+            id: "filenameStem",
+            time: "mtime",
+          }
+        : undefined,
+      artifacts: sessionsRoot ? { enabled: true } : undefined,
+    };
+    await saveCustomTools([...customTools, tool]);
+    setCustomLabel("");
+    setCustomCommand("");
+    setCustomContinue("--continue");
+    setCustomResumeId("");
+    setCustomSessionsRoot("");
+  }, [
+    customContinue,
+    customCommand,
+    customLabel,
+    customResumeId,
+    customSessionsRoot,
+    customTools,
+    saveCustomTools,
+  ]);
+
+  const removeCustomTool = useCallback(
+    async (id: string) => {
+      await saveCustomTools(customTools.filter((tool) => tool.id !== id));
+    },
+    [customTools, saveCustomTools]
+  );
+
+  const checkCatalog = useCallback(async () => {
+    setCatalogChecking(true);
+    try {
+      const status = await tui.catalogCheckUpdate();
+      setCatalogStatus(status);
+      await reloadTools();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCatalogChecking(false);
+    }
+  }, [reloadTools]);
+
+  useEffect(() => {
+    const unlisten = tui.onCatalogUpdated((status) => {
+      setCatalogStatus(status);
+      void reloadTools();
+    });
+    void tui.catalogStatus().then(setCatalogStatus).catch(() => {});
+    return unlisten;
+  }, [reloadTools]);
 
   const persistLayout = useCallback(() => {
     const run = async () => {
@@ -251,7 +360,7 @@ export default function App() {
 
   /**
    * Post-turn ARM_HOLD keeps activityArmed so a thinking gap can re-pulse.
-   * Leaving / opening an idle tab must drop that hold — park/unpark layout and
+   * Leaving / opening an idle tab must drop that hold �?park/unpark layout and
    * TUI chrome redraws otherwise re-trigger the green pulse on a finished turn.
    * Still-busy groups and submit-awaiting-first-token (armed, no hold) are kept.
    */
@@ -316,7 +425,7 @@ export default function App() {
     (sessionId: string, data: string) => {
       const s = useAppStore.getState();
       const p = s.panes[sessionId];
-      if (!p || !p.activityArmed || !ACTIVITY_CLIS.has(p.cliId)) return;
+      if (!p || !p.activityArmed || !isActivityCli(p.cliId)) return;
       const group = s.groups.find((g) => g.paneIds.includes(sessionId));
       if (!group) return;
       const qualifying = looksLikeTurnOutput(data);
@@ -399,7 +508,7 @@ export default function App() {
         });
         const s = useAppStore.getState();
         const v2 = s.panes[sessionId];
-        // Binding cleared (/clear) or changed while we polled — do not clobber.
+        // Binding cleared (/clear) or changed while we polled �?do not clobber.
         if (!v2?.cliSessionId || v2.cliSessionId !== expected) return null;
         const next = found?.cliSessionId;
         if (!next || next === expected) return null;
@@ -431,14 +540,14 @@ export default function App() {
   /**
    * Typing / paste before Enter must not green-pulse. Post-turn ARM_HOLD leaves
    * activityArmed so late tokens can re-pulse; TUI echo of keystrokes would
-   * otherwise look like turn output. Only drop that hold — mid-turn busy and
+   * otherwise look like turn output. Only drop that hold �?mid-turn busy and
    * post-Enter await (armed, no hold) stay armed.
    */
   const noticeUserComposing = useCallback(
     (sessionId: string) => {
       const s = useAppStore.getState();
       const v = s.panes[sessionId];
-      if (!v || !ACTIVITY_CLIS.has(v.cliId) || !v.activityArmed) return;
+      if (!v || !isActivityCli(v.cliId) || !v.activityArmed) return;
       const group = s.groups.find((g) => g.paneIds.includes(sessionId));
       if (!group || group.busy) return;
       if (!armHoldTimers.current.has(group.id)) return;
@@ -454,7 +563,7 @@ export default function App() {
       const v = s.panes[sessionId];
       if (!v) return;
       const group = s.groups.find((g) => g.paneIds.includes(sessionId));
-      if (ACTIVITY_CLIS.has(v.cliId) && group) {
+      if (isActivityCli(v.cliId) && group) {
         // Drop a previous turn's pending idle so it cannot disarm this submit
         // before the next PTY chunk arrives.
         clearGroupIdleTimer(group.id);
@@ -467,7 +576,7 @@ export default function App() {
         }
       }
       const abandonResumeOffer = !!v.resumeOfferPending;
-      const armActivity = ACTIVITY_CLIS.has(v.cliId);
+      const armActivity = isActivityCli(v.cliId);
       s.updatePane(sessionId, {
         ...(armActivity ? { activityArmed: true } : {}),
         continueDismissed: true,
@@ -505,7 +614,7 @@ export default function App() {
       s.setActive(paneId);
       syncBadge();
       if (!opts?.skipSave) void persistLayout();
-      // Refocus only when switching panes — clicking the active pane to
+      // Refocus only when switching panes �?clicking the active pane to
       // select scrollback must not scroll or steal the selection gesture.
       if (!alreadyFocused) {
         requestAnimationFrame(() => {
@@ -525,7 +634,7 @@ export default function App() {
       if (prevId && prevId !== groupId) {
         disarmPostTurnIdle(prevId);
       }
-      // Unparking also refits and can redraw a finished TUI — settle target too.
+      // Unparking also refits and can redraw a finished TUI �?settle target too.
       disarmPostTurnIdle(groupId);
       const focus =
         g.focusId && g.paneIds.includes(g.focusId)
@@ -684,7 +793,7 @@ export default function App() {
           refitPanes(g2.paneIds);
         }
         const stillActive = g2?.paneIds.some((pid) =>
-          ACTIVITY_CLIS.has(s2.panes[pid]?.cliId || "")
+          isActivityCli(s2.panes[pid]?.cliId || "")
         );
         if (!stillActive) clearGroupActivity(groupId);
       }
@@ -945,7 +1054,7 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey, true);
   }, [startNewSession, toggleSidebar]);
 
-  // Split strip: vertical mouse wheel → horizontal scroll (Win + Mac).
+  // Split strip: vertical mouse wheel �?horizontal scroll (Win + Mac).
   useEffect(() => {
     const el = termColumnsRef.current;
     if (!el) return;
@@ -1003,6 +1112,7 @@ export default function App() {
         if (typeof prefs.termFontSize === "number") {
           st.setTermFontSize(clampTermFontSize(prefs.termFontSize));
         }
+        setCustomTools(Array.isArray(prefs.customTools) ? prefs.customTools : []);
 
         const { tools: listed } = await tui.listCli();
         st.setTools(listed);
@@ -1135,7 +1245,7 @@ export default function App() {
     })();
   }, [openSession, persistLayout, setActivePane, syncBadge]);
 
-  // Window focus / visibility → clear unread if looking
+  // Window focus / visibility �?clear unread if looking
   useEffect(() => {
     const clearIfLooking = () => {
       useAppStore.getState().setWindowFocused(true);
@@ -1379,13 +1489,88 @@ export default function App() {
             {tools.map((tool) => (
               <li
                 key={tool.id}
-                title={tool.path || tool.command}
+                title={tool.launch.command}
                 onClick={() => void pickCli(tool)}
               >
-                {tool.label}
+                <span>{tool.label}</span>
+                {tool.custom ? (
+                  <button
+                    type="button"
+                    className="cli-remove"
+                    title="删除自定义命令"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void removeCustomTool(tool.id);
+                    }}
+                  >
+                    ×
+                  </button>
+                ) : null}
               </li>
             ))}
           </ul>
+
+          <div className="cli-custom">
+            <div className="cli-custom-row">
+              <input
+                type="text"
+                placeholder="显示名，如 Cursor Agent"
+                value={customLabel}
+                onChange={(e) => setCustomLabel(e.target.value)}
+              />
+              <input
+                type="text"
+                placeholder="命令，如 agent"
+                value={customCommand}
+                onChange={(e) => setCustomCommand(e.target.value)}
+              />
+            </div>
+            <div className="cli-custom-row">
+              <input
+                type="text"
+                placeholder="续聊参数，如 --continue（可空）"
+                value={customContinue}
+                onChange={(e) => setCustomContinue(e.target.value)}
+              />
+              <input
+                type="text"
+                placeholder="按 id 续聊，如 --resume {id}（可空）"
+                value={customResumeId}
+                onChange={(e) => setCustomResumeId(e.target.value)}
+              />
+            </div>
+            <div className="cli-custom-row">
+              <input
+                type="text"
+                placeholder="会话目录，如 {home}/.foo/sessions/{cwdHash}（可空）"
+                value={customSessionsRoot}
+                onChange={(e) => setCustomSessionsRoot(e.target.value)}
+              />
+              <button
+                type="button"
+                disabled={!customLabel.trim() || !customCommand.trim()}
+                onClick={() => void addCustomTool()}
+              >
+                添加自定义命令
+              </button>
+            </div>
+          </div>
+
+          <div className="cli-catalog">
+            <span title={catalogStatus?.error || undefined}>
+              CLI 适配 v{catalogStatus?.effectiveVersion ?? "…"}
+              {catalogStatus?.source === "remote" ? " · 远程" : " · 内置"}
+              {catalogStatus?.error ? " · 更新失败" : ""}
+            </span>
+            <button
+              type="button"
+              disabled={catalogChecking || !catalogStatus?.remoteEnabled}
+              onClick={() => void checkCatalog()}
+            >
+              {catalogChecking ? "检查中..." : "检查适配更新"}
+            </button>
+          </div>
+
           <button
             id="cli-cancel"
             type="button"

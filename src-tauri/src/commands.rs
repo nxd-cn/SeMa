@@ -10,19 +10,18 @@ use tauri_plugin_dialog::DialogExt;
 
 use crate::artifacts::ArtifactsResult;
 use crate::badge::apply_badge;
+use crate::catalog::{
+    adapter, remote as catalog_remote, CatalogRuntime, CatalogStatus,
+};
 use crate::cli_detect::{detect_tools, sort_tools_by_usage, tool_for_id, ToolInfo};
 use crate::fs_text;
 use crate::git;
 use crate::platform::{folder_name, home_dir};
 use crate::prefs::{load_prefs, merge_prefs, save_prefs, write_cli_cache, PrefsWithHome};
 use crate::pty::{self, new_session_id};
-use crate::resume::{
-    can_resume, follow_rotated_session, list_session_ids, pick_created_since,
-    resolve_resume_selection, ResumeOpts,
-};
-use crate::spawn::spawn_target;
+use crate::resume::ResumeOpts;
+use crate::spawn::{build_launch_plan, LaunchMode, ShellKind};
 use crate::state::AppState;
-use crate::trust_args::launch_args_for;
 use tauri::Emitter;
 
 #[derive(Serialize)]
@@ -63,8 +62,26 @@ pub struct FolderResult {
     pub path: Option<String>,
 }
 
+fn session_binding_enabled(catalog: &CatalogRuntime, cli_id: &str) -> bool {
+    match catalog.spec(cli_id) {
+        Some(spec) => spec
+            .capabilities
+            .resolved(&spec.resume, &spec.sessions, &spec.artifacts)
+            .session_binding,
+        // No spec: keep legacy native behavior.
+        None => true,
+    }
+}
+
 fn refresh_tools(app: &AppHandle, state: &AppState) -> Vec<ToolInfo> {
-    let tools = detect_tools();
+    let prefs = load_prefs(app);
+    let specs = {
+        let mut catalog = state.catalog.lock();
+        catalog.remote_enabled = prefs.remote_catalog_enabled;
+        catalog.set_custom(prefs.custom_tools.clone());
+        catalog.specs().to_vec()
+    };
+    let tools = detect_tools(&specs);
     let _ = write_cli_cache(app, &tools);
     *state.tools.lock() = tools.clone();
     tools
@@ -79,9 +96,30 @@ pub fn prefs_get(app: AppHandle) -> PrefsWithHome {
 }
 
 #[tauri::command]
-pub fn prefs_set(app: AppHandle, partial: Value) -> Result<PrefsWithHome, String> {
+pub async fn prefs_set(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    partial: Value,
+) -> Result<PrefsWithHome, String> {
     let prefs = merge_prefs(load_prefs(&app), &partial);
     save_prefs(&app, &prefs)?;
+
+    let touches_catalog = ["customTools", "launchMode", "defaultShell", "remoteCatalogEnabled"]
+        .iter()
+        .any(|key| partial.get(*key).is_some());
+    if touches_catalog {
+        let specs = {
+            let mut catalog = state.catalog.lock();
+            catalog.remote_enabled = prefs.remote_catalog_enabled;
+            catalog.set_custom(prefs.custom_tools.clone());
+            catalog.specs().to_vec()
+        };
+        let tools = detect_tools(&specs);
+        let _ = write_cli_cache(&app, &tools);
+        *state.tools.lock() = tools;
+        let _ = app.emit("catalog:updated", state.catalog.lock().status());
+    }
+
     Ok(PrefsWithHome {
         prefs,
         home_dir: home_dir().to_string_lossy().to_string(),
@@ -89,20 +127,65 @@ pub fn prefs_set(app: AppHandle, partial: Value) -> Result<PrefsWithHome, String
 }
 
 #[tauri::command]
-pub fn cli_list(app: AppHandle, state: State<'_, AppState>) -> CliListResult {
-    let tools = {
-        let guard = state.tools.lock();
-        if guard.is_empty() {
-            drop(guard);
-            refresh_tools(&app, &state)
-        } else {
-            guard.clone()
-        }
+pub async fn cli_list(app: AppHandle) -> CliListResult {
+    let cached = {
+        let state = app.state::<AppState>();
+        let tools = state.tools.lock().clone();
+        tools
+    };
+    let tools = if cached.is_empty() {
+        let app2 = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let state = app2.state::<AppState>();
+            refresh_tools(&app2, &state)
+        })
+        .await
+        .unwrap_or_default()
+    } else {
+        cached
     };
     let prefs = load_prefs(&app);
     CliListResult {
         tools: sort_tools_by_usage(&tools, &prefs.cli_counts),
     }
+}
+
+#[tauri::command]
+pub fn catalog_status(state: State<'_, AppState>) -> CatalogStatus {
+    state.catalog.lock().status()
+}
+
+#[tauri::command]
+pub async fn catalog_check_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<CatalogStatus, String> {
+    let (enabled, highest) = {
+        let catalog = state.catalog.lock();
+        (catalog.remote_enabled, catalog.highest_version)
+    };
+    if !enabled {
+        return Ok(state.catalog.lock().status());
+    }
+
+    let fetch_app = app.clone();
+    let fetched = tauri::async_runtime::spawn_blocking(move || {
+        let fetched = catalog_remote::fetch_and_prepare(highest)?;
+        catalog_remote::persist_fetched(&fetch_app, &fetched, highest)?;
+        Ok::<_, String>(fetched)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    let checked_at = fetched.checked_at_ms;
+    {
+        let mut catalog = state.catalog.lock();
+        catalog.apply_remote(fetched.file, checked_at);
+    }
+    refresh_tools(&app, &state);
+    let status = state.catalog.lock().status();
+    let _ = app.emit("catalog:updated", status.clone());
+    Ok(status)
 }
 
 #[tauri::command]
@@ -139,7 +222,7 @@ pub fn badge_set(app: AppHandle, count: Option<i64>) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn session_create(
+pub async fn session_create(
     app: AppHandle,
     state: State<'_, AppState>,
     cwd: Option<String>,
@@ -163,9 +246,12 @@ pub fn session_create(
         .ok_or_else(|| "未检测到可用 CLI".to_string())?;
     let tool = tool_for_id(&tools, &cli_id).ok_or_else(|| format!("未找到 CLI: {cli_id}"))?;
 
+    let catalog = state.catalog.lock().clone();
+    let mut prefs = load_prefs(&app);
+
     let id = new_session_id();
     let label = format!("{} · {}", tool.command, folder_name(&cwd));
-    let known_before: Vec<String> = list_session_ids(&cli_id, &cwd, None)
+    let known_before: Vec<String> = adapter::list_session_ids(&catalog, &cli_id, &cwd, None)
         .into_iter()
         .map(|e| e.id)
         .collect();
@@ -178,27 +264,26 @@ pub fn session_create(
         assigned = Some(sid);
     }
 
-    let target = spawn_target(
-        &tool.path,
-        &tool.command,
-        &launch_args_for(&cli_id, &launch_extra),
-    );
-    pty::spawn_session(
-        app.clone(),
-        state.pty.clone(),
-        id.clone(),
-        &target,
+    spawn_tool_session(
+        &app,
+        &state,
+        &id,
+        tool,
+        &cli_id,
         &cwd,
         120,
         40,
+        &catalog,
+        LaunchMode::parse(&prefs.launch_mode),
+        ShellKind::parse(&prefs.default_shell),
+        &launch_extra,
     )?;
 
-    let mut prefs = load_prefs(&app);
     prefs.last = Some(serde_json::json!({ "cwd": cwd, "cliId": cli_id }));
     *prefs.cli_counts.entry(cli_id.clone()).or_insert(0) += 1;
     save_prefs(&app, &prefs)?;
 
-    let resume_ok = can_resume(&cli_id, &cwd, None) && assigned.is_none();
+    let resume_ok = adapter::can_resume(&catalog, &cli_id, &cwd, None) && assigned.is_none();
     Ok(CreateResult {
         id,
         label,
@@ -214,6 +299,36 @@ fn clamp_pty_size(cols: Option<u16>, rows: Option<u16>) -> (u16, u16) {
     (c, r)
 }
 
+#[allow(clippy::too_many_arguments)]
+fn spawn_tool_session(
+    app: &AppHandle,
+    state: &AppState,
+    id: &str,
+    tool: &ToolInfo,
+    cli_id: &str,
+    cwd: &str,
+    cols: u16,
+    rows: u16,
+    catalog: &CatalogRuntime,
+    mode: LaunchMode,
+    shell: ShellKind,
+    extra_args: &[String],
+) -> Result<(), String> {
+    let args = adapter::launch_args_for(catalog, cli_id, extra_args);
+    let plan = build_launch_plan(tool, mode, shell, &args);
+    pty::spawn_session(
+        app.clone(),
+        state.pty.clone(),
+        id.to_string(),
+        &plan.target,
+        cwd,
+        cols,
+        rows,
+    )?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
 fn spawn_plain(
     app: &AppHandle,
     state: &AppState,
@@ -223,21 +338,17 @@ fn spawn_plain(
     cwd: &str,
     cols: u16,
     rows: u16,
+    catalog: &CatalogRuntime,
+    mode: LaunchMode,
+    shell: ShellKind,
 ) -> Result<(), String> {
-    let target = spawn_target(&tool.path, &tool.command, &launch_args_for(cli_id, &[]));
-    pty::spawn_session(
-        app.clone(),
-        state.pty.clone(),
-        id.to_string(),
-        &target,
-        cwd,
-        cols,
-        rows,
+    spawn_tool_session(
+        app, state, id, tool, cli_id, cwd, cols, rows, catalog, mode, shell, &[],
     )
 }
 
 #[tauri::command]
-pub fn session_respawn(
+pub async fn session_respawn(
     app: AppHandle,
     state: State<'_, AppState>,
     id: String,
@@ -257,9 +368,14 @@ pub fn session_respawn(
     let tool = tool_for_id(&tools, &cli_id)
         .cloned()
         .ok_or_else(|| format!("未找到 CLI: {cli_id}"))?;
+    let catalog = state.catalog.lock().clone();
+    let prefs = load_prefs(&app);
+    let launch_mode = LaunchMode::parse(&prefs.launch_mode);
+    let shell = ShellKind::parse(&prefs.default_shell);
 
     let claimed = state.claims.lock().claimed_ids(&cli_id, &cwd, Some(&id));
-    let selection = resolve_resume_selection(
+    let selection = adapter::resolve_resume_selection(
+        &catalog,
         &cli_id,
         &cwd,
         &ResumeOpts {
@@ -283,20 +399,19 @@ pub fn session_respawn(
     state.pty.replacing.lock().insert(id.clone());
     pty::kill_session(&state.pty, &id);
 
-    let target = spawn_target(
-        &tool.path,
-        &tool.command,
-        &launch_args_for(&cli_id, &selection.args),
-    );
-
-    let spawn_res = pty::spawn_session(
-        app.clone(),
-        state.pty.clone(),
-        id.clone(),
-        &target,
+    let spawn_res = spawn_tool_session(
+        &app,
+        &state,
+        &id,
+        &tool,
+        &cli_id,
         &cwd,
         pty_cols,
         pty_rows,
+        &catalog,
+        launch_mode,
+        shell,
+        &selection.args,
     );
 
     match spawn_res {
@@ -314,7 +429,20 @@ pub fn session_respawn(
         Err(err) => {
             state.claims.lock().clear_resume(&id);
             if !selection.args.is_empty() {
-                if spawn_plain(&app, &state, &id, &tool, &cli_id, &cwd, pty_cols, pty_rows).is_ok()
+                if spawn_plain(
+                    &app,
+                    &state,
+                    &id,
+                    &tool,
+                    &cli_id,
+                    &cwd,
+                    pty_cols,
+                    pty_rows,
+                    &catalog,
+                    launch_mode,
+                    shell,
+                )
+                .is_ok()
                 {
                     let _ = app.emit(
                         "session:data",
@@ -354,7 +482,13 @@ pub async fn session_discover_cli_session(
             cli_session_id: None,
         });
     }
-    let known_before: Vec<String> = list_session_ids(&cli_id, &cwd, None)
+    let catalog = app.state::<AppState>().catalog.lock().clone();
+    if !session_binding_enabled(&catalog, &cli_id) {
+        return Ok(DiscoverResult {
+            cli_session_id: None,
+        });
+    }
+    let known_before: Vec<String> = adapter::list_session_ids(&catalog, &cli_id, &cwd, None)
         .into_iter()
         .map(|e| e.id)
         .collect();
@@ -365,7 +499,6 @@ pub async fn session_discover_cli_session(
     let exclude = exclude_ids.unwrap_or_default();
     let deadline = Instant::now() + Duration::from_secs(120);
     while Instant::now() < deadline {
-        let entries = list_session_ids(&cli_id, &cwd, None);
         let claimed = {
             let state = app.state::<AppState>();
             let ids = state.claims.lock().claimed_ids(
@@ -377,7 +510,14 @@ pub async fn session_discover_cli_session(
         };
         let mut exclude_all = exclude.clone();
         exclude_all.extend(claimed);
-        if let Some(picked) = pick_created_since(&entries, &known_before, &exclude_all) {
+        if let Some(picked) = adapter::pick_created(
+            &catalog,
+            &cli_id,
+            &cwd,
+            &known_before,
+            &exclude_all,
+            None,
+        ) {
             if !sid.is_empty() {
                 app.state::<AppState>().claims.lock().bind_discover(
                     &sid,
@@ -423,6 +563,12 @@ pub async fn session_follow_cli_session(
             cli_session_id: None,
         });
     }
+    let catalog = state.catalog.lock().clone();
+    if !session_binding_enabled(&catalog, &cli_id) {
+        return Ok(DiscoverResult {
+            cli_session_id: None,
+        });
+    }
     let mut exclude = exclude_ids.unwrap_or_default();
     let sid = session_id.unwrap_or_default();
     {
@@ -436,8 +582,9 @@ pub async fn session_follow_cli_session(
     let wait_ms = timeout_ms.unwrap_or(25_000);
     let deadline = Instant::now() + Duration::from_millis(wait_ms);
     loop {
-        let entries = list_session_ids(&cli_id, &cwd, None);
-        if let Some(picked) = follow_rotated_session(&entries, &current, &exclude) {
+        if let Some(picked) =
+            adapter::follow_rotated(&catalog, &cli_id, &cwd, &current, &exclude, None)
+        {
             if !sid.is_empty() {
                 state
                     .claims
@@ -518,20 +665,23 @@ pub async fn write_text_file(path: String, contents: String) -> Result<(), Strin
 
 #[tauri::command]
 pub async fn session_artifacts(
+    state: State<'_, AppState>,
     cli_id: String,
     cwd: String,
     cli_session_id: Option<String>,
     since_seq: Option<u64>,
-) -> ArtifactsResult {
+) -> Result<ArtifactsResult, String> {
     let id = cli_session_id.unwrap_or_default();
     if id.trim().is_empty() {
-        return ArtifactsResult::default();
+        return Ok(ArtifactsResult::default());
     }
     let session_id = id.trim().to_string();
     let since = since_seq;
+    let catalog = state.catalog.lock().clone();
     let joined = tokio::time::timeout(Duration::from_secs(3), async move {
         tokio::task::spawn_blocking(move || {
-            crate::artifacts::extract_artifacts(
+            adapter::artifacts(
+                &catalog,
                 &cli_id,
                 &cwd,
                 &session_id,
@@ -543,13 +693,14 @@ pub async fn session_artifacts(
     })
     .await;
     match joined {
-        Ok(Ok(result)) => result,
-        _ => ArtifactsResult::default(),
+        Ok(Ok(result)) => Ok(result),
+        _ => Ok(ArtifactsResult::default()),
     }
 }
 
 #[tauri::command]
 pub async fn session_artifacts_seq(
+    state: State<'_, AppState>,
     cli_id: String,
     cwd: String,
     cli_session_id: Option<String>,
@@ -559,9 +710,11 @@ pub async fn session_artifacts_seq(
         return Ok(0);
     }
     let session_id = id.trim().to_string();
+    let catalog = state.catalog.lock().clone();
     tokio::time::timeout(Duration::from_secs(3), async move {
         tokio::task::spawn_blocking(move || {
-            crate::artifacts::session_seq_cursor(
+            adapter::artifacts_seq(
+                &catalog,
                 &cli_id,
                 &cwd,
                 &session_id,

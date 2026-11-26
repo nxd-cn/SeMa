@@ -23,11 +23,49 @@ import {
 const isMac = navigator.userAgent.includes("Mac");
 const isWin = navigator.userAgent.includes("Windows");
 
+export type Capabilities = {
+  resume: boolean;
+  resumeById: boolean;
+  sessionBinding: boolean;
+  artifacts: boolean;
+};
+
+export type LaunchInfo = {
+  command: string;
+  args: string[];
+  resolved: boolean;
+};
+
 export type ToolInfo = {
   id: string;
   label: string;
   command: string;
   path: string;
+  launch: LaunchInfo;
+  capabilities: Capabilities;
+  custom: boolean;
+};
+
+export type CustomTool = {
+  id: string;
+  label: string;
+  command: string;
+  args?: string[];
+  trustArgs?: string[];
+  continueArgs?: string[];
+  idArgs?: string[];
+  sessions?: unknown;
+  artifacts?: { enabled?: boolean };
+};
+
+export type CatalogStatus = {
+  bundledVersion: number;
+  remoteVersion?: number | null;
+  effectiveVersion: number;
+  source: string;
+  lastCheckMs?: number | null;
+  remoteEnabled: boolean;
+  error?: string;
 };
 
 export type Prefs = {
@@ -40,6 +78,10 @@ export type Prefs = {
   homeDir: string;
   docFontSize?: number;
   termFontSize?: number;
+  launchMode?: "shell" | "direct";
+  defaultShell?: string;
+  remoteCatalogEnabled?: boolean;
+  customTools?: CustomTool[];
 };
 
 export type CreateResult = {
@@ -121,6 +163,19 @@ export const tui = {
   resize: (id: string, cols: number, rows: number) =>
     invoke<void>("session_resize", { id, cols, rows }),
   listCli: () => invoke<{ tools: ToolInfo[] }>("cli_list"),
+  catalogStatus: () => invoke<CatalogStatus>("catalog_status"),
+  catalogCheckUpdate: () => invoke<CatalogStatus>("catalog_check_update"),
+  onCatalogUpdated: (cb: (status: CatalogStatus) => void): (() => void) => {
+    let un: UnlistenFn | undefined;
+    void listen<CatalogStatus>("catalog:updated", (e) =>
+      cb(e.payload)
+    ).then((fn) => {
+      un = fn;
+    });
+    return () => {
+      un?.();
+    };
+  },
   pickFolder: () =>
     invoke<{ canceled: boolean; path?: string }>("dialog_pick_folder"),
   getPrefs: () => invoke<Prefs>("prefs_get"),

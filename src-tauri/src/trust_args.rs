@@ -19,6 +19,7 @@ pub fn trust_args_for(cli_id: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+#[allow(dead_code)]
 pub fn launch_args_for(cli_id: &str, resume_args: &[String]) -> Vec<String> {
     let mut out = trust_args_for(cli_id);
     out.extend(resume_args.iter().cloned().filter(|s| !s.is_empty()));

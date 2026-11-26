@@ -64,12 +64,17 @@ export default function Pane({
   const tools = useAppStore((s) => s.tools);
   const toolLabel = toolLabelForCli(pane.cliId, tools);
   const chromeText = paneChromeText(pane.cliId, pane.cwd, tools);
+  const capabilities = tools.find((tool) => tool.id === pane.cliId)?.capabilities;
+  const canResume = capabilities
+    ? capabilities.resume
+    : pane.cliId !== "terminal";
+  const artifactsEnabled = capabilities
+    ? capabilities.artifacts
+    : pane.cliId !== "terminal";
 
   // ↻ while resume offer is pending (canResume or layout-bound id); hide after dismiss.
   const showContinue =
-    !pane.continueDismissed &&
-    pane.cliId !== "terminal" &&
-    (!!pane.resumeOfferPending || !!pane.canResume);
+    !pane.continueDismissed && canResume && (!!pane.resumeOfferPending || !!pane.canResume);
 
   const [branch, setBranch] = useState(BRANCH_FALLBACK);
   const artifacts = usePaneArtifacts(pane, visible);
@@ -167,7 +172,7 @@ export default function Pane({
             </button>
           ) : null}
           <PaneArtifacts
-            cliSessionId={pane.cliSessionId}
+            cliSessionId={artifactsEnabled ? pane.cliSessionId : null}
             docs={artifacts.docs}
             links={artifacts.links}
             loading={artifacts.loading}

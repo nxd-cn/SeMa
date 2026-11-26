@@ -1,0 +1,134 @@
+{
+  "schema": 1,
+  "version": 2026112501,
+  "minAppVersion": "0.1.0",
+  "generatedAt": "2026-11-25T00:00:00Z",
+  "clis": [
+    {
+      "id": "claude",
+      "label": "Claude Code",
+      "native": "claude",
+      "protected": true,
+      "bin": { "candidates": ["claude"] },
+      "resume": { "continueArgs": ["--continue"], "idArgs": ["--resume", "{id}"] },
+      "capabilities": { "resume": true, "resumeById": true, "sessionBinding": true, "artifacts": true }
+    },
+    {
+      "id": "cursor",
+      "label": "Cursor Agent",
+      "native": "cursor",
+      "protected": true,
+      "bin": { "candidates": ["cursor-agent", "cursor"] },
+      "trustArgs": ["--trust"],
+      "resume": { "continueArgs": ["--continue"], "idArgs": ["--resume", "{id}"] },
+      "capabilities": { "resume": true, "resumeById": true, "sessionBinding": true, "artifacts": true }
+    },
+    {
+      "id": "opencode",
+      "label": "OpenCode",
+      "native": "opencode",
+      "protected": true,
+      "bin": { "candidates": ["opencode"] },
+      "resume": { "continueArgs": [], "idArgs": ["--session", "{id}"] },
+      "capabilities": { "resume": true, "resumeById": true, "sessionBinding": true, "artifacts": true }
+    },
+    {
+      "id": "kimi",
+      "label": "Kimi Code",
+      "native": "kimi",
+      "protected": true,
+      "bin": { "candidates": ["kimi"] },
+      "trustArgs": ["--yolo"],
+      "resume": { "continueArgs": ["--continue"], "idArgs": ["--session", "{id}"] },
+      "capabilities": { "resume": true, "resumeById": true, "sessionBinding": true, "artifacts": true }
+    },
+    {
+      "id": "codex",
+      "label": "Codex",
+      "native": "codex",
+      "protected": true,
+      "bin": { "candidates": ["codex"] },
+      "resume": { "continueArgs": ["resume", "--last"], "idArgs": ["resume", "{id}"] },
+      "capabilities": { "resume": true, "resumeById": true, "sessionBinding": true, "artifacts": true }
+    },
+    {
+      "id": "gemini",
+      "label": "Gemini",
+      "native": "gemini",
+      "protected": true,
+      "bin": { "candidates": ["gemini"] },
+      "trustArgs": ["--skip-trust"],
+      "resume": { "continueArgs": ["--resume"], "idArgs": ["--resume", "{id}"] },
+      "capabilities": { "resume": true, "resumeById": true, "sessionBinding": true, "artifacts": true }
+    },
+    {
+      "id": "pi",
+      "label": "Pi",
+      "native": "pi",
+      "protected": true,
+      "bin": { "candidates": ["pi"] },
+      "resume": { "continueArgs": ["--continue"], "idArgs": ["--session", "{id}"] },
+      "capabilities": { "resume": true, "resumeById": true, "sessionBinding": true, "artifacts": true }
+    },
+    {
+      "id": "aider",
+      "label": "Aider",
+      "bin": { "candidates": ["aider"] }
+    },
+    {
+      "id": "copilot",
+      "label": "GitHub Copilot CLI",
+      "bin": { "candidates": ["copilot"] }
+    },
+    {
+      "id": "amp",
+      "label": "Amp",
+      "bin": { "candidates": ["amp"] }
+    },
+    {
+      "id": "goose",
+      "label": "Goose",
+      "bin": { "candidates": ["goose"] }
+    },
+    {
+      "id": "crush",
+      "label": "Crush",
+      "bin": { "candidates": ["crush"] }
+    },
+    {
+      "id": "qwen",
+      "label": "Qwen Code",
+      "bin": { "candidates": ["qwen"] }
+    },
+    {
+      "id": "cline",
+      "label": "Cline",
+      "bin": { "candidates": ["cline"] }
+    },
+    {
+      "id": "droid",
+      "label": "Factory Droid",
+      "bin": { "candidates": ["droid"] }
+    },
+    {
+      "id": "openhands",
+      "label": "OpenHands",
+      "bin": { "candidates": ["openhands"] }
+    },
+    {
+      "id": "amazon-q",
+      "label": "Amazon Q",
+      "bin": { "candidates": ["q"] }
+    },
+    {
+      "id": "kiro",
+      "label": "Kiro CLI",
+      "bin": { "candidates": ["kiro-cli", "kiro"] }
+    },
+    {
+      "id": "augment",
+      "label": "Augment CLI",
+      "bin": { "candidates": ["augment"] }
+    }
+  ]
+}

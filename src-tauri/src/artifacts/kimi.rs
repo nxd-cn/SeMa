@@ -86,7 +86,16 @@ mod tests {
     fn kimi_artifacts_from_index_session_dir() {
         let tmp = std::env::temp_dir().join(format!("sema-art-kimi-idx-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
-        let cwd = "/tmp/kimi-art-idx";
+        let cwd = if cfg!(windows) {
+            r"C:\tmp\kimi-art-idx"
+        } else {
+            "/tmp/kimi-art-idx"
+        };
+        let other = if cfg!(windows) {
+            r"C:\tmp\other-proj"
+        } else {
+            "/tmp/other-proj"
+        };
         let sid = "idx-sess";
         let root = tmp.join(".kimi-code");
         let custom = root.join("custom").join(sid);
@@ -94,7 +103,7 @@ mod tests {
         fs::create_dir_all(&wire).unwrap();
         fs::write(
             custom.join("state.json"),
-            r#"{"workDir":"/tmp/kimi-art-idx"}"#,
+            serde_json::json!({ "workDir": cwd }).to_string(),
         )
         .unwrap();
         fs::write(
@@ -104,11 +113,18 @@ mod tests {
         .unwrap();
         fs::write(
             root.join("session_index.jsonl"),
-            format!(r#"{{"sessionId":"{sid}","sessionDir":"custom/{sid}","workDir":"{cwd}"}}"#),
+            format!(
+                "{}\n",
+                serde_json::json!({
+                    "sessionId": sid,
+                    "sessionDir": format!("custom/{sid}"),
+                    "workDir": cwd,
+                })
+            ),
         )
         .unwrap();
         let a = artifacts_for_kimi(cwd, sid, Some(&tmp), None);
-        let wrong_cwd = artifacts_for_kimi("/tmp/other-proj", sid, Some(&tmp), None);
+        let wrong_cwd = artifacts_for_kimi(other, sid, Some(&tmp), None);
         let _ = fs::remove_dir_all(&tmp);
         assert!(a.links.iter().any(|l| l.url.contains("from-index")));
         assert!(wrong_cwd.docs.is_empty() && wrong_cwd.links.is_empty());

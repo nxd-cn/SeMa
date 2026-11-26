@@ -166,8 +166,81 @@ body {
   cursor: pointer;
   border-radius: 4px;
 }
+#cli-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
 #cli-list li:hover {
   background: #094771;
+}
+#cli-list .cli-remove {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  line-height: 1;
+  cursor: pointer;
+  background: transparent;
+  color: #bbb;
+  border: 1px solid transparent;
+  border-radius: 3px;
+}
+#cli-list .cli-remove:hover {
+  color: #fff;
+  border-color: #555;
+}
+#cli-modal .modal-card {
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+}
+.cli-custom {
+  margin: 8px 0;
+  padding-top: 8px;
+  border-top: 1px solid #3a3a3a;
+}
+.cli-custom-row {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+.cli-custom-row input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 6px;
+  background: #1e1e1e;
+  color: #ddd;
+  border: 1px solid #444;
+  border-radius: 3px;
+  font-size: 11px;
+}
+.cli-custom-row button,
+.cli-catalog button {
+  flex-shrink: 0;
+  height: 26px;
+  padding: 0 8px;
+  cursor: pointer;
+  background: #333;
+  color: #ddd;
+  border: 1px solid #444;
+  border-radius: 3px;
+  font-size: 11px;
+}
+.cli-custom-row button:disabled,
+.cli-catalog button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.cli-catalog {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 8px 0;
+  font-size: 11px;
+  color: #999;
 }
 #cli-cancel {
   width: 100%;

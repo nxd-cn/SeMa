@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
 
+use crate::catalog::CustomTool;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Prefs {
@@ -27,6 +29,26 @@ pub struct Prefs {
     pub doc_font_size: u32,
     #[serde(default = "default_term_font_size")]
     pub term_font_size: u32,
+    #[serde(default = "default_launch_mode")]
+    pub launch_mode: String,
+    #[serde(default = "default_shell")]
+    pub default_shell: String,
+    #[serde(default = "default_true")]
+    pub remote_catalog_enabled: bool,
+    #[serde(default)]
+    pub custom_tools: Vec<CustomTool>,
+}
+
+fn default_launch_mode() -> String {
+    "shell".into()
+}
+
+fn default_shell() -> String {
+    "auto".into()
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn default_sidebar_width() -> u32 {
@@ -52,6 +74,10 @@ impl Default for Prefs {
             layout: None,
             doc_font_size: 13,
             term_font_size: 11,
+            launch_mode: default_launch_mode(),
+            default_shell: default_shell(),
+            remote_catalog_enabled: true,
+            custom_tools: Vec::new(),
         }
     }
 }
@@ -175,6 +201,27 @@ pub fn merge_prefs(mut prefs: Prefs, partial: &Value) -> Prefs {
     if let Some(v) = partial.get("termFontSize") {
         if let Some(n) = v.as_u64() {
             prefs.term_font_size = n.clamp(8, 24) as u32;
+        }
+    }
+    if let Some(v) = partial.get("launchMode").and_then(|v| v.as_str()) {
+        prefs.launch_mode = match v.trim().to_ascii_lowercase().as_str() {
+            "direct" => "direct".into(),
+            _ => "shell".into(),
+        };
+    }
+    if let Some(v) = partial.get("defaultShell").and_then(|v| v.as_str()) {
+        let value = v.trim().to_ascii_lowercase();
+        prefs.default_shell = match value.as_str() {
+            "cmd" | "powershell" | "pwsh" | "zsh" | "bash" | "sh" => value,
+            _ => "auto".into(),
+        };
+    }
+    if let Some(v) = partial.get("remoteCatalogEnabled").and_then(|v| v.as_bool()) {
+        prefs.remote_catalog_enabled = v;
+    }
+    if let Some(v) = partial.get("customTools") {
+        if let Ok(tools) = serde_json::from_value::<Vec<CustomTool>>(v.clone()) {
+            prefs.custom_tools = tools;
         }
     }
     prefs

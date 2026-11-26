@@ -1,5 +1,6 @@
 mod artifacts;
 mod badge;
+pub mod catalog;
 mod claims;
 mod cli_detect;
 mod commands;
@@ -20,7 +21,7 @@ mod webview_cache;
 
 use std::sync::Arc;
 
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 use crate::badge::apply_badge;
 use crate::cli_detect::detect_tools;
@@ -64,13 +65,54 @@ pub fn run() {
             if let Some(win) = app.get_webview_window("main") {
                 bust_if_version_changed(app.handle(), &win);
             }
-            // Do not block setup/first paint on PATH probes (where/which).
+            // Do not block setup/first paint on PATH probes (where/which) or
+            // network. Load the local catalog, detect tools, then check remote.
             let handle = app.handle().clone();
             std::thread::spawn(move || {
-                let tools = detect_tools();
+                let prefs = crate::prefs::load_prefs(&handle);
+                let mut runtime = crate::catalog::remote::load_runtime(
+                    &handle,
+                    prefs.custom_tools.clone(),
+                    prefs.remote_catalog_enabled,
+                );
+                let mut specs = runtime.specs().to_vec();
+                if let Some(state) = handle.try_state::<AppState>() {
+                    *state.catalog.lock() = runtime.clone();
+                }
+                let mut tools = detect_tools(&specs);
                 let _ = write_cli_cache(&handle, &tools);
                 if let Some(state) = handle.try_state::<AppState>() {
-                    *state.tools.lock() = tools;
+                    *state.tools.lock() = tools.clone();
+                }
+
+                if !prefs.remote_catalog_enabled {
+                    return;
+                }
+                let highest = runtime.highest_version;
+                match crate::catalog::remote::fetch_and_prepare(highest) {
+                    Ok(fetched) => {
+                        if crate::catalog::remote::persist_fetched(&handle, &fetched, highest)
+                            .is_err()
+                        {
+                            return;
+                        }
+                        let checked_at = fetched.checked_at_ms;
+                        runtime.apply_remote(fetched.file, checked_at);
+                        specs = runtime.specs().to_vec();
+                        tools = detect_tools(&specs);
+                        let _ = write_cli_cache(&handle, &tools);
+                        if let Some(state) = handle.try_state::<AppState>() {
+                            *state.catalog.lock() = runtime.clone();
+                            *state.tools.lock() = tools;
+                        }
+                        let _ = handle.emit("catalog:updated", runtime.status());
+                    }
+                    Err(err) => {
+                        log::info!("catalog update skipped: {err}");
+                        if let Some(state) = handle.try_state::<AppState>() {
+                            state.catalog.lock().last_error = Some(err);
+                        }
+                    }
                 }
             });
             Ok(())
@@ -79,6 +121,8 @@ pub fn run() {
             commands::prefs_get,
             commands::prefs_set,
             commands::cli_list,
+            commands::catalog_status,
+            commands::catalog_check_update,
             commands::dialog_pick_folder,
             commands::window_focus,
             commands::badge_set,

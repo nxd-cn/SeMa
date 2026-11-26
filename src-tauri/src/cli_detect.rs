@@ -1,62 +1,32 @@
 //! CLI catalog and PATH detection.
 
+#[cfg(not(windows))]
 use std::path::Path;
 
 use serde::Serialize;
 
+use crate::catalog::{Capabilities, CliSpec};
 use crate::spawn::resolve_command;
 
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LaunchInfo {
+    pub command: String,
+    pub args: Vec<String>,
+    pub resolved: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ToolInfo {
     pub id: String,
     pub label: String,
     pub command: String,
     pub path: String,
+    pub launch: LaunchInfo,
+    pub capabilities: Capabilities,
+    pub custom: bool,
 }
-
-struct CatalogEntry {
-    id: &'static str,
-    label: &'static str,
-    candidates: &'static [&'static str],
-}
-
-const CATALOG: &[CatalogEntry] = &[
-    CatalogEntry {
-        id: "claude",
-        label: "Claude Code",
-        candidates: &["claude"],
-    },
-    CatalogEntry {
-        id: "opencode",
-        label: "OpenCode",
-        candidates: &["opencode"],
-    },
-    CatalogEntry {
-        id: "kimi",
-        label: "Kimi Code",
-        candidates: &["kimi"],
-    },
-    CatalogEntry {
-        id: "cursor",
-        label: "Cursor Agent",
-        candidates: &["cursor-agent", "cursor"],
-    },
-    CatalogEntry {
-        id: "codex",
-        label: "Codex",
-        candidates: &["codex"],
-    },
-    CatalogEntry {
-        id: "gemini",
-        label: "Gemini",
-        candidates: &["gemini"],
-    },
-    CatalogEntry {
-        id: "pi",
-        label: "Pi",
-        candidates: &["pi"],
-    },
-];
 
 /// Built-in shell PTY — always available; platform-specific binary.
 #[cfg(windows)]
@@ -67,6 +37,13 @@ fn terminal_tool() -> ToolInfo {
         label: "Terminal".into(),
         command: "cmd".into(),
         path,
+        launch: LaunchInfo {
+            command: "cmd".into(),
+            args: Vec::new(),
+            resolved: true,
+        },
+        capabilities: Capabilities::default(),
+        custom: false,
     }
 }
 
@@ -85,8 +62,15 @@ fn terminal_tool() -> ToolInfo {
     ToolInfo {
         id: "terminal".into(),
         label: "Terminal".into(),
-        command,
-        path,
+        command: command.clone(),
+        path: path.clone(),
+        launch: LaunchInfo {
+            command,
+            args: Vec::new(),
+            resolved: true,
+        },
+        capabilities: Capabilities::default(),
+        custom: false,
     }
 }
 
@@ -110,19 +94,51 @@ fn unix_login_shell() -> (String, String) {
     ("/bin/bash".into(), "bash".into())
 }
 
-pub fn detect_tools() -> Vec<ToolInfo> {
+pub fn detect_tools(specs: &[CliSpec]) -> Vec<ToolInfo> {
     let mut tools = Vec::new();
-    for entry in CATALOG {
-        for name in entry.candidates {
-            if let Some(path) = resolve_command(name) {
+    for spec in specs {
+        if spec.disabled || spec.id == "terminal" {
+            continue;
+        }
+        let capabilities = spec
+            .capabilities
+            .resolved(&spec.resume, &spec.sessions, &spec.artifacts);
+        let candidate = spec.bin.commands().into_iter().find_map(|command| {
+            resolve_command(&command).map(|path| (command, path))
+        });
+        match candidate {
+            Some((command, path)) => tools.push(ToolInfo {
+                id: spec.id.clone(),
+                label: spec.label.clone(),
+                command: command.clone(),
+                path: path.clone(),
+                launch: LaunchInfo {
+                    command,
+                    args: spec.bin.args.clone(),
+                    resolved: true,
+                },
+                capabilities,
+                custom: spec.custom,
+            }),
+            None if spec.always_show || spec.custom => {
+                let Some(command) = spec.bin.commands().into_iter().next() else {
+                    continue;
+                };
                 tools.push(ToolInfo {
-                    id: entry.id.to_string(),
-                    label: entry.label.to_string(),
-                    command: (*name).to_string(),
-                    path,
+                    id: spec.id.clone(),
+                    label: spec.label.clone(),
+                    command: command.clone(),
+                    path: String::new(),
+                    launch: LaunchInfo {
+                        command,
+                        args: spec.bin.args.clone(),
+                        resolved: false,
+                    },
+                    capabilities,
+                    custom: spec.custom,
                 });
-                break;
             }
+            None => {}
         }
     }
     tools.push(terminal_tool());
@@ -152,7 +168,7 @@ mod tests {
 
     #[test]
     fn detect_includes_terminal() {
-        let tools = detect_tools();
+        let tools = detect_tools(&[]);
         let terminal = tools.iter().find(|t| t.id == "terminal").expect("terminal");
         assert!(!terminal.path.is_empty());
         assert!(!terminal.command.is_empty());
@@ -173,6 +189,22 @@ mod tests {
                 terminal.path
             );
         }
+    }
+
+    #[test]
+    fn custom_tool_is_always_listed() {
+        let spec = crate::catalog::CustomTool {
+            id: "my-agent".into(),
+            label: "My Agent".into(),
+            command: "definitely-not-installed-sema".into(),
+            ..Default::default()
+        }
+        .to_spec();
+        let tools = detect_tools(&[spec]);
+        let tool = tools.iter().find(|t| t.id == "my-agent").expect("custom");
+        assert!(tool.path.is_empty());
+        assert!(!tool.launch.resolved);
+        assert!(tool.custom);
     }
 
     #[cfg(not(windows))]
