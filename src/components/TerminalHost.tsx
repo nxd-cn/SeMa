@@ -4,14 +4,12 @@ import { FitAddon } from "@xterm/addon-fit";
 import { tui } from "../api/tui";
 import { termFontSizeFromWheel } from "../lib/docFontZoom";
 import { attachImeHeuristic } from "../lib/imeAnchor";
-import { attachInkHardwareCursorLock } from "../lib/lockInkHardwareCursor";
 import {
-  canFitInHost,
-  clampRowsToClientHeight,
-  MIN_FIT_COLS,
-  MIN_FIT_ROWS,
-  proposeFitDimensions,
-} from "../lib/termFitSafe";
+  attachImeCommitFallback,
+  createImeSendLog,
+} from "../lib/imeCommitFallback";
+import { attachInkHardwareCursorLock } from "../lib/lockInkHardwareCursor";
+import { canFitInHost } from "../lib/termFitSafe";
 import {
   captureTermScroll,
   restoreTermScroll,
@@ -88,6 +86,7 @@ export default function TerminalHost({
   const termLocal = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const fitPaneRef = useRef<(opts?: { force?: boolean }) => void>(() => {});
+  const scheduleFitRef = useRef<() => void>(() => {});
   const visibleRef = useRef(visible);
   const clearBufRef = useRef("");
   const termFontSize = useAppStore((s) => s.termFontSize);
@@ -113,16 +112,20 @@ export default function TerminalHost({
   };
   visibleRef.current = visible;
 
+  // Last grid we pushed to the PTY. xterm and the PTY must agree on cols/rows:
+  // a one-column mismatch makes the CLI wrap/erase at a different width than
+  // xterm renders, and Ink's input box drifts by a row with every redraw.
+  const lastSentSizeRef = useRef<{ cols: number; rows: number } | null>(null);
+
   const fitPane = (opts?: { force?: boolean }) => {
     const term = termLocal.current;
     const fit = fitRef.current;
     const host = hostRef.current;
     if (!term || !fit || !host) return;
+    // Hidden panes stay at the 120x40 spawn grid (see Terminal options below),
+    // which already matches the PTY; resizing them while invisible only adds
+    // reflow churn that the TUI has to recover from when the tab is shown.
     if (!opts?.force && !visibleRef.current) return;
-
-    // Sibling split (top-right CLI) shrinks this host; layout can zero
-    // scrollTop and xterm then jumps ydisp to the top of scrollback.
-    const scrollSnap = captureTermScroll(term.buffer.active);
 
     const core = term as unknown as CoreDims;
     const dims = core._core?._renderService?.dimensions;
@@ -137,32 +140,15 @@ export default function TerminalHost({
       return;
     }
 
-    fit.fit();
-    let cols = term.cols | 0;
-    let rows = term.rows | 0;
+    // Sibling split (top-right CLI) shrinks this host; layout can zero
+    // scrollTop and xterm then jumps ydisp to the top of scrollback.
+    const scrollSnap = captureTermScroll(term.buffer.active);
 
-    if (cellW > 0 && cellH > 0) {
-      const proposed = proposeFitDimensions(
-        host.clientWidth,
-        host.clientHeight,
-        cellW,
-        cellH,
-        { scrollbarWidth: 0 }
-      );
-      if (proposed) {
-        cols = proposed.cols;
-        rows = clampRowsToClientHeight(
-          proposed.rows,
-          cellH,
-          host.clientHeight
-        );
-      } else {
-        rows = clampRowsToClientHeight(rows, cellH, host.clientHeight);
-      }
-      if (term.cols !== cols || term.rows !== rows) {
-        term.resize(cols, rows);
-      }
-    }
+    // Trust FitAddon: it measures the real cell size and the host box, and it
+    // resizes xterm exactly once. The old custom propose/clamp path could
+    // disagree with fit() and trigger a second reflow (two SIGWINCHs to the
+    // TUI per layout tick).
+    fit.fit();
 
     try {
       core._core?.viewport?.syncScrollArea?.(true);
@@ -172,8 +158,15 @@ export default function TerminalHost({
 
     restoreTermScroll(term, scrollSnap);
 
-    if (cols < MIN_FIT_COLS || rows < MIN_FIT_ROWS) return;
-    void tui.resize(sessionId, cols, rows);
+    const cols = term.cols | 0;
+    const rows = term.rows | 0;
+    if (cols < 20 || rows < 5) return;
+
+    const prev = lastSentSizeRef.current;
+    if (!prev || prev.cols !== cols || prev.rows !== rows) {
+      lastSentSizeRef.current = { cols, rows };
+      void tui.resize(sessionId, cols, rows);
+    }
   };
 
   fitPaneRef.current = fitPane;
@@ -192,6 +185,12 @@ export default function TerminalHost({
     const fg = "#cccccc";
     const isSystemTerminal = cliId === "terminal";
     const term = new Terminal({
+      // Match the PTY size used by session_create (120x40 in
+      // src-tauri/src/commands.rs). If xterm starts at its own default 80x24
+      // while the CLI paints at 120x40, every line wraps mid-word and the TUI
+      // can never recover its cursor math.
+      cols: 120,
+      rows: 40,
       cursorBlink: isSystemTerminal,
       cursorStyle: isSystemTerminal ? "block" : "bar",
       cursorWidth: 1,
@@ -213,6 +212,11 @@ export default function TerminalHost({
     term.open(host);
     termLocal.current = term;
     fitRef.current = fit;
+
+    // Fit once synchronously before attaching the PTY data listener: when the
+    // layout is already measurable this gives xterm the real grid for the very
+    // first byte. If not, the scheduled fits below retry.
+    fitPane();
 
     // Ink AI CLIs park hardware cursor at row end; pin IME to inverse caret
     // (otherwise Windows candidate window sits at the far right).
@@ -251,8 +255,11 @@ export default function TerminalHost({
       term.textarea.setAttribute("lang", "zh-CN");
     }
 
-    const writeToSession = (data: string) => {
-      if (capsLockIme) {
+    const writeToSession = (
+      data: string,
+      opts?: { skipImeDedupe?: boolean }
+    ) => {
+      if (capsLockIme && !opts?.skipImeDedupe) {
         const filtered = capsLockIme.filterData(data);
         if (filtered === null) return;
         data = filtered;
@@ -270,13 +277,32 @@ export default function TerminalHost({
       void tui.write(sessionId, data);
     };
 
+    // IME punctuation commits (，。？！ 等) can be dropped by xterm 5.5 on both
+    // WKWebView and WebView2: the commit's `input` event is ignored and the
+    // textarea diff runs before the IME writes, so the char only appears on the
+    // next keystroke. Recover any commit xterm did not actually send.
+    const imeSendLog = createImeSendLog();
+    const imeCommit = attachImeCommitFallback({
+      textarea: term.textarea,
+      sendLog: imeSendLog,
+      send: (text) => writeToSession(text, { skipImeDedupe: true }),
+      onRecovered: (text) => {
+        if (import.meta.env.DEV) {
+          console.warn("[ime] recovered dropped commit:", text);
+        }
+      },
+    });
+
     const deleteSelection = () => {
       const payload = tui.selectionDeletePayload(term.getSelection());
       term.clearSelection();
       if (payload) void tui.write(sessionId, payload);
     };
 
-    const dataDisp = term.onData((data) => writeToSession(data));
+    const dataDisp = term.onData((data) => {
+      imeSendLog.noteSent(data);
+      writeToSession(data);
+    });
 
     term.attachCustomKeyEventHandler((ev) => {
       if (
@@ -347,9 +373,18 @@ export default function TerminalHost({
       return true;
     });
 
+    // Track xterm's write queue: resizing while PTY bytes are still being
+    // parsed reflows the buffer under the TUI's feet.
+    let pendingWrites = 0;
+    let lastParseDoneAt = 0;
+
     const unData = tui.onData(({ id, data }) => {
       if (id !== sessionId) return;
-      term.write(data);
+      pendingWrites++;
+      term.write(data, () => {
+        pendingWrites--;
+        lastParseDoneAt = performance.now();
+      });
       callbacks.current.onActivityData(data);
     });
 
@@ -358,34 +393,70 @@ export default function TerminalHost({
       callbacks.current.onExit?.();
     });
 
-    let fitRoRaf = 0;
+    // One resize path for every trigger (ResizeObserver / window resize /
+    // pane show). Wait for xterm's write queue to drain before fitting, with a
+    // cap so a continuously streaming reply still gets resized eventually.
+    const QUIET_MS = 120;
+    const MAX_DEFER_MS = 500;
+    let fitRaf = 0;
+    let fitTimer: number | null = null;
+    let deferredSince = 0;
+
+    const clearScheduledFit = () => {
+      if (fitRaf) {
+        cancelAnimationFrame(fitRaf);
+        fitRaf = 0;
+      }
+      if (fitTimer != null) {
+        window.clearTimeout(fitTimer);
+        fitTimer = null;
+      }
+    };
+
+    const fitNow = () => {
+      const keepFocus = termOwnsFocus(term.textarea, document.activeElement);
+      fitPane();
+      // Sibling pane resize must not steal focus from the new CLI.
+      if (keepFocus && visibleRef.current) focusTerm(term);
+    };
+
+    const scheduleFit = () => {
+      clearScheduledFit();
+      const now = performance.now();
+      const quietFor = now - lastParseDoneAt;
+      const busy = pendingWrites > 0 || quietFor < QUIET_MS;
+      const deferredFor = deferredSince ? now - deferredSince : 0;
+      if (busy && deferredFor < MAX_DEFER_MS) {
+        if (!deferredSince) deferredSince = now;
+        const wait =
+          Math.min(
+            Math.max(QUIET_MS - quietFor, 32),
+            MAX_DEFER_MS - deferredFor
+          ) + 16;
+        fitTimer = window.setTimeout(() => {
+          fitTimer = null;
+          scheduleFit();
+        }, wait);
+        return;
+      }
+      deferredSince = 0;
+      fitRaf = requestAnimationFrame(() => {
+        fitRaf = 0;
+        fitNow();
+      });
+    };
+    scheduleFitRef.current = scheduleFit;
+
     const ro =
       typeof ResizeObserver === "function"
-        ? new ResizeObserver(() => {
-            if (fitRoRaf) cancelAnimationFrame(fitRoRaf);
-            fitRoRaf = requestAnimationFrame(() => {
-              fitRoRaf = 0;
-              if (!visibleRef.current) return;
-              const keepFocus = termOwnsFocus(
-                term.textarea,
-                document.activeElement
-              );
-              fitPane();
-              // Sibling pane resize must not steal focus from the new CLI.
-              if (keepFocus) focusTerm(term);
-            });
-          })
+        ? new ResizeObserver(() => scheduleFit())
         : null;
     ro?.observe(host);
 
-    // Layout often settles after first paint (#root height / flex); refit a few times.
-    const fitTimers = [0, 50, 200, 500].map((ms) =>
-      window.setTimeout(() => {
-        if (!visibleRef.current) return;
-        const keepFocus = termOwnsFocus(term.textarea, document.activeElement);
-        fitPane();
-        if (keepFocus || ms === 0) focusTerm(term);
-      }, ms)
+    // Layout often settles after first paint (#root height / flex); refit a few
+    // times. Repeated fits at the same grid are no-ops (size is deduped).
+    const fitTimers = [0, 80, 300].map((ms) =>
+      window.setTimeout(() => scheduleFit(), ms)
     );
 
     return () => {
@@ -393,8 +464,10 @@ export default function TerminalHost({
       unData();
       unExit();
       dataDisp.dispose();
+      imeCommit.detach();
       ro?.disconnect();
-      if (fitRoRaf) cancelAnimationFrame(fitRoRaf);
+      clearScheduledFit();
+      scheduleFitRef.current = () => {};
       try {
         capsLockIme?.detach();
       } catch {
@@ -427,7 +500,7 @@ export default function TerminalHost({
     const term = termLocal.current;
     if (!term || term.options.fontSize === termFontSize) return;
     term.options.fontSize = termFontSize;
-    fitPaneRef.current({ force: true });
+    fitPaneRef.current();
   }, [termFontSize]);
 
   useEffect(() => {
@@ -463,17 +536,16 @@ export default function TerminalHost({
 
   useEffect(() => {
     if (!visible) return;
-    requestAnimationFrame(() => {
-      fitPane();
-      const term = termLocal.current;
-      if (term) focusTerm(term);
-    });
+    scheduleFitRef.current();
+    const term = termLocal.current;
+    if (term) focusTerm(term);
   }, [visible]);
 
   useEffect(() => {
     const onResize = () => {
-      if (!visibleRef.current) return;
-      fitPane();
+      // Each pane keeps xterm and its PTY on the same grid; hidden panes are
+      // guarded inside fitPane (they stay at the spawn grid until shown).
+      scheduleFitRef.current();
     };
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);

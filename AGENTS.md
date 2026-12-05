@@ -71,7 +71,7 @@ cd src-tauri && cargo test
 - **Mac 绿钮「全屏」**：关闭 Spaces 全屏（`FullScreenNone`），绿钮切换沉浸缩放（铺满屏 + 藏菜单栏/Dock，红绿灯仍留在顶栏）；再点按保存的 frame 还原。勿再走系统 Spaces（会藏红绿灯到顶部热区）
 - **Git 分支底栏**：每栏底部固定一行；有分支显示分支图标+名；无 git / 失败显示 `~`（无图标）。只读，不可切换分支。命令 `git_branch` 永不因 git 缺失而 reject
 - **xterm 硬件光标**：Ink/TUI（Cursor 等）自绘反色光标；硬件光标常叠在同一格。勿用与背景同色的 `block`（`cursorBlink: false` 时 `!important` 铺底会盖掉反色格，表现为「能输入但无光标」）。AI CLI 用 `cursorStyle: "bar"` + 光标色=背景（无单元格填充，暗底上 1px 条不可见），并用 `lockInkHardwareCursor` 吞掉 DECSCUSR / 渲染时纠偏（CLI 运行中切回 `block` 会再次盖住反色格）。**Terminal**（`cliId === "terminal"`）无 Ink 自绘光标，用可见闪烁 `block` + 前景色光标（Win/Mac 相同），不锁样式
-- **分栏 fit 滚动**：点右上角 CLI 挤窄已有栏时，layout 可能把 `.xterm-viewport` 的 `scrollTop` 短暂置 0，xterm 会当成用户上滚并把 ydisp 拉到历史顶。`fitPane` 前后用 `termScroll` 快照/恢复；`ResizeObserver` 仅当本栏 textarea 已聚焦才 `focus`（避免抢新栏焦点）
+- **分栏 fit 滚动**：点右上角 CLI 挤窄已有栏时，layout 可能把 `.xterm-viewport` 的 `scrollTop` 短暂置 0，xterm 会当成用户上滚并把 ydisp 拉到历史顶。`fitPane` 前后用 `termScroll` 快照/恢复；`ResizeObserver` 仅当本栏 textarea 已聚焦才 `focus`（避免抢新栏焦点）。**尺寸只有一条路径**：`fit.fit()` 后仅在 `term.cols/rows` 变化时把**同一组值**推给 PTY（`xterm` 与 PTY 必须同宽；否则 Ink 输入框每帧漂一行）；不再叠加自定义 `propose/clamp` 二次 `resize`。终端初始网格 **120×40** 与 `session_create` spawn 对齐；隐藏分栏也 fit。输出写队列未排空时 resize 短暂延迟（上限 500ms），避免在 TUI 重绘中途 reflow
 - **Spawn**：Windows 无扩展名 shim 时走 `cmd.exe /c`；Unix 直接 `tool.path` + args
 - **OpenCode 数据目录**：两边都先查 `~/.local/share/opencode`；Mac 另试 Application Support；Windows 另试 `%APPDATA%\opencode`
 - **OpenCode 续聊 argv**：优先 `--session <id>`；查不到 id 时 Windows 回退 `--continue`，macOS 空 argv
@@ -87,7 +87,7 @@ cd src-tauri && cargo test
 - **自定义滚动条**（Win + Mac，`ChromeScrollbar`）：Mac WKWebView 忽略 `::-webkit-scrollbar`，隐藏原生条后用 DOM 画 chrome 色（`#252526` 轨、`#3c3c3c` 块、hover `#094771`）。
   - 多分栏横向：`#term-columns` + `.term-hscroll`；滚轮在栏顶/底栏/分隔条横向滑；终端内普通滚轮仍 scrollback，**Shift+滚轮**或触控板横向手势滑分栏（`horizontalWheel.ts` 按 `deltaMode` 归一化，Win 鼠标常见 LINE）
   - 侧栏 tag 纵向：`#tabs` 可滚轮/触控板上下滚，**不展示滚动条**（`scrollbar-width: none` + 隐藏 webkit 条）
-- **中文 IME / CapsLock**：Mac 预编辑中途 CapsLock 切英文会双发（xterm 5.5）；`compositionstart` 起短时去重相同 `onData`（仅 Mac）。吞 CapsLock keydown（含 `code`，Win 亦安全）。`imeAnchor.ts` 钉 IME 到反色光标格（Win + Mac）
+- **中文 IME / CapsLock**：Mac 预编辑中途 CapsLock 切英文会双发（xterm 5.5）；`compositionstart` 起短时去重相同 `onData`（仅 Mac）。吞 CapsLock keydown（含 `code`，Win 亦安全）。`imeAnchor.ts` 钉 IME 到反色光标格（Win + Mac）。**IME 标点兜底**（`imeCommitFallback.ts`，Win + Mac、CLI 无关）：xterm 5.5 会丢 IME 直接提交的非 ASCII 文本（`input` 事件被忽略、textarea diff 早于 IME 写入），表现为标点要按两次才上屏；提交后 60ms 内若 xterm 未把该文本发给 PTY 则补发一次（用发送序号去重，不碰正常按键/组合路径）
 - **未读角标**：按未读组数同步；macOS Dock badge；Windows `set_overlay_icon`（`badge.rs` 生成 32×32 数字图，不用 `set_badge_count` / 不闪烁任务栏）。窗口失焦也算「不在看」；关窗 / 退出时清零
 - **Windows 安装包**：默认只打 NSIS（`SeMa_*_x64-setup.exe`）；MSI/WiX 卸载易被残留进程卡住，已从默认 targets 去掉
 - **Windows 退出**：关窗时后台 `kill_all` + `taskkill /T` 清进程树，并 `exit(0)`，避免关窗后残留挡卸载
