@@ -202,6 +202,22 @@
       font-size: 0.85em;
     }
 
+    /* Both app names shown as copy-pasteable lines; user picks the one that
+       matches what they installed (v1.1.x shipped SeMa.app, later sema.app). */
+    .note-code {
+      margin: 0.5rem 0 0;
+      padding: 0.6rem 0.8rem;
+      background: var(--bg-soft, rgba(127, 127, 127, 0.12));
+      border-radius: 6px;
+      overflow-x: auto;
+      line-height: 1.6;
+      font-size: 0.85rem;
+    }
+    .note-code code {
+      font-size: 1em;
+      white-space: pre;
+    }
+
     footer {
       padding: 2rem 0 3rem;
       border-top: 1px solid var(--line);
@@ -307,9 +323,10 @@
         <a data-dl="win" href="https://github.com/nxd-cn/SeMa/releases/download/v1.1.4/SeMa_1.1.4_Windows_x64-setup.exe">Windows x64 (.exe)</a>
       </div>
       <p class="note">
-        macOS 包未签名时，若提示「已损坏」，把 App 放入「应用程序」后执行：
-        <code>xattr -cr /Applications/SeMa.app</code>
+        macOS 包未签名时，若提示「已损坏」，把 App 放入「应用程序」后执行（按实际名称选一条，新版本为 <code>sema.app</code>，旧版本为 <code>SeMa.app</code>）：
       </p>
+      <pre class="note-code"><code>xattr -cr /Applications/sema.app
+xattr -cr /Applications/SeMa.app</code></pre>
     </section>
 
     <footer>

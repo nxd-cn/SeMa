@@ -466,3 +466,37 @@ jobs:
             fi
             gh release create "$TAG" "${create_args[@]}" "${files[@]}"
           fi
+
+      # Keep `docs/index.html` (GitHub Pages) on the version just published.
+      #
+      # The page also refreshes itself from the GitHub API at runtime, but that
+      # is rate limited (60 req/h per unauthenticated IP) and unavailable
+      # offline; baking the version in means the static markup is correct on its
+      # own. Runs after the release exists so the links already resolve.
+      - name: Update docs download version
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          TAG: ${{ needs.version.outputs.tag }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          node scripts/update-docs-version.mjs "$VERSION"
+          if git diff --quiet -- docs/index.html; then
+            echo "docs/index.html already current; nothing to commit"
+            exit 0
+          fi
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          cmd=("git" "commit" "-m" "docs: point download links at ${TAG}"
+               "-m" "Baked in by the release workflow so the static page is correct without JS (the GitHub API is rate limited).")
+          # A tag-triggered run is on a detached HEAD; land the commit on the
+          # default branch instead of the tag.
+          git checkout -B "$DEFAULT_BRANCH"
+          git add docs/index.html
+          "${cmd[@]}"
+          # Another push may have landed meanwhile; replay ours on top.
+          if ! git push origin "HEAD:${DEFAULT_BRANCH}"; then
+            git fetch origin "$DEFAULT_BRANCH"
+            git rebase "origin/${DEFAULT_BRANCH}"
+            git push origin "HEAD:${DEFAULT_BRANCH}"
+          fi
