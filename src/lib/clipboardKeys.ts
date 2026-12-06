@@ -1,6 +1,19 @@
 export function clipboardAction(
   ev: { type?: string; key?: string; ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean },
-  opts: { hasSelection: boolean; isMac: boolean }
+  opts: {
+    hasSelection: boolean;
+    isMac: boolean;
+    /**
+     * Treat Ctrl+V as paste on macOS too, for this pane only.
+     *
+     * macOS terminals normally reserve Ctrl+V for `^V` (literal-next), so this
+     * stays off for the system shell. It is turned on for CLIs whose own paste
+     * binding is `ctrl+v` on macOS — Pi does exactly that (its keybinding table
+     * is `windowsKeybindings ? ["alt+v","ctrl+v"] : "ctrl+v"`). Without it those
+     * CLIs only respond to Ctrl+V and Cmd+V appears to do nothing.
+     */
+    macCtrlVPastes?: boolean;
+  }
 ): "copy" | "paste" | null {
   if (!ev || ev.type !== "keydown") return null;
   const key = String(ev.key || "").toLowerCase();
@@ -8,6 +21,9 @@ export function clipboardAction(
   const isMac = !!opts.isMac;
 
   if (isMac) {
+    if (opts.macCtrlVPastes && key === "v" && ev.ctrlKey && !ev.metaKey) {
+      return "paste";
+    }
     if (!ev.metaKey) return null;
     if (key === "c") return hasSelection ? "copy" : null;
     if (key === "v") return "paste";

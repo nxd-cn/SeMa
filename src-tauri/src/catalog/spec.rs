@@ -163,6 +163,23 @@ pub struct Capabilities {
     pub session_binding: bool,
     #[serde(default)]
     pub artifacts: bool,
+    /// The CLI binds its own "paste image from clipboard" key and reads the
+    /// system clipboard itself (Pi, Claude, Cursor, OpenCode all do).
+    ///
+    /// When true, the frontend must **let the paste keystroke through to the
+    /// PTY** instead of reading the clipboard and writing a path: these TUIs
+    /// intercept the key, call their own clipboard reader, save a temp file and
+    /// insert that path. A path we synthesize is never seen by them.
+    #[serde(default)]
+    pub native_image_paste: bool,
+    /// On macOS this CLI binds `ctrl+v` (not `cmd+v`) as its paste key.
+    ///
+    /// Pi does exactly that: its keybinding table is
+    /// `windowsKeybindings ? ["alt+v", "ctrl+v"] : "ctrl+v"`. macOS terminals
+    /// normally reserve Ctrl+V for `^V` (literal-next), so this must stay off
+    /// for the system shell — only CLIs that actually want it set it.
+    #[serde(default)]
+    pub mac_ctrl_v_paste: bool,
 }
 
 impl Capabilities {
@@ -233,5 +250,41 @@ impl CustomTool {
             always_show: true,
             custom: true,
         }
+    }
+}
+
+#[cfg(test)]
+mod caps_tests {
+    use super::Capabilities;
+
+    #[test]
+    fn deserializes_paste_capabilities_from_camel_case() {
+        // Exactly the keys the bundled catalog uses.
+        let json = serde_json::json!({
+            "resume": true,
+            "resumeById": true,
+            "sessionBinding": true,
+            "artifacts": true,
+            "nativeImagePaste": true,
+            "macCtrlVPaste": true
+        });
+        let caps: Capabilities = serde_json::from_value(json).expect("parse");
+        assert!(caps.native_image_paste);
+        assert!(caps.mac_ctrl_v_paste);
+    }
+
+    #[test]
+    fn serializes_paste_capabilities_as_camel_case() {
+        // The frontend reads camelCase; a snake_case leak here would silently
+        // disable both features in the UI.
+        let caps = Capabilities {
+            native_image_paste: true,
+            mac_ctrl_v_paste: true,
+            ..Default::default()
+        };
+        let v = serde_json::to_value(&caps).expect("serialize");
+        assert_eq!(v["nativeImagePaste"], true);
+        assert_eq!(v["macCtrlVPaste"], true);
+        assert!(v.get("native_image_paste").is_none());
     }
 }

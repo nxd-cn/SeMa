@@ -195,3 +195,54 @@ describe("undoAction", () => {
     expect(UNDO_PAYLOAD).toBe("\x1f");
   });
 });
+
+describe("clipboardAction — macOS Ctrl+V for ctrl+v-binding CLIs (Pi)", () => {
+  const opts = (macCtrlVPastes: boolean) => ({
+    hasSelection: false,
+    isMac: true,
+    macCtrlVPastes,
+  });
+
+  it("treats Ctrl+V as paste when the pane opts in", () => {
+    expect(clipboardAction(key("v", { ctrlKey: true }), opts(true))).toBe("paste");
+  });
+
+  it("leaves Ctrl+V alone by default (terminal ^V literal-next)", () => {
+    expect(clipboardAction(key("v", { ctrlKey: true }), opts(false))).toBe(null);
+    // Omitting the flag is the same as false.
+    expect(
+      clipboardAction(key("v", { ctrlKey: true }), { hasSelection: false, isMac: true })
+    ).toBe(null);
+  });
+
+  it("still pastes on Cmd+V when opted in", () => {
+    expect(clipboardAction(key("v", { metaKey: true }), opts(true))).toBe("paste");
+  });
+
+  it("does not hijack Ctrl+C", () => {
+    expect(
+      clipboardAction(key("c", { ctrlKey: true }), {
+        hasSelection: true,
+        isMac: true,
+        macCtrlVPastes: true,
+      })
+    ).toBe(null);
+  });
+
+  it("requires Ctrl specifically, not Ctrl+Shift+V", () => {
+    // Shift is not part of Pi's binding; xterm should keep it.
+    expect(
+      clipboardAction(key("v", { ctrlKey: true, shiftKey: true }), opts(true))
+    ).toBe("paste");
+  });
+
+  it("has no effect on Windows", () => {
+    expect(
+      clipboardAction(key("v", { ctrlKey: true }), {
+        hasSelection: false,
+        isMac: false,
+        macCtrlVPastes: true,
+      })
+    ).toBe("paste"); // Windows already treats Ctrl+V as paste
+  });
+});

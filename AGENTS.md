@@ -131,6 +131,11 @@ cd src-tauri && cargo test
 11. **会话产物条**：**Terminal 无产物图标**。绑定 `cliSessionId` 且非「待续聊」后，栏顶 **`.pane-actions`**（打开当前目录 / `×` 左侧）显示 **文件图标 + 文档数**、**地球图标 + 链接数**（UI **无「产物」**、无 chrome 下折叠条）。点击图标 → **Portal 悬浮下拉**（锚在图标下方、右对齐；`Esc`/点外关闭）。左键条目 → **栏内分屏**（左 xterm | 右内容，可拖分隔条）：`.md`/`.markdown` 默认**预览**、工具栏**单图标**切换编辑/预览；`.html`/`.htm` 与 `http(s)` 链接用 Tauri **子 WebView**；其余白名单文档为文本编辑器；**保存** Mac `⌘S` / Win `Ctrl+S`。行右侧 **打开**：链接 → 系统浏览器；文档 → 打开所在文件夹（Finder / Explorer）。右键条目 **Open** → 系统浏览器。按 `cliSessionId` 只读各 CLI 会话存储；**布局恢复 / 待 ↻ 时不展示**，须点 ↻ 或开聊后才有；↻ 续聊展示**全量历史**；新会话仅展示绑定后的新条目。不可栏内打开的 `http(s)` 在收集阶段过滤。**子 WebView 叠在主窗口 HTML 之上**：链接预览已开时，产物下拉打开须 **`pane_webview_set_visible(false)`**，右栏显示 URL/文件名占位，关菜单后恢复页面（Win+Mac 同逻辑）。**× 仅关右栏**；切组 hide WebView；`/clear`/`/new`/`/reset` 清空并关右栏；预览态仅内存。见 `docs/superpowers/specs/2026-08-16-in-pane-artifact-preview-design.md`。
 12. **Terminal**：CLI 选择器与栏顶 chrome 均显示 **Terminal**（无括号后缀）。后台 Win 启 `COMSPEC`/`cmd.exe`，Mac 启 `$SHELL`（回退 zsh/bash）。不可续聊、不 discover 会话 id、不显示 ↻。
 13. **粘贴图片**：粘贴时**文本优先**；剪贴板没有文本但有图片时，按「复制的图片文件路径（取第一张）→ 网页图片 URL（HTML `<img src>` / `data-src`，实体解码后仅取 `http(s)`）→ 位图存临时 PNG」取地址粘贴（`clipboard_image_ref`，Win/Mac 相同、CLI 无关）。临时图放 app cache `pasted-images/`，保留 7 天；含空格的路径自动加双引号。**不要**把多张图用空格/换行拼接粘贴（CLI 会当成多条参数）。
+    - **必须走 `term.paste()`**：它做两件裸写不会做的事——`\n`→`\r` 归一化，以及 CLI 开启 DECSET 2004（bracketed paste）时用 `ESC[200~ … ESC[201~` 包裹。**缺包裹时 TUI 会把粘贴当成连绵击键**：Claude/Codex 折成「已粘贴」块，Pi 不把图片路径当文件引用。文本与图片地址都走这条路。`term.paste()` 最终触发 `onData`，所以 IME 去重 / `/clear` 检测 / 活跃脉冲仍然生效。
+    - **按 CLI 分两种粘贴模式**（catalog `capabilities` 声明，实测决定，勿靠推测）：
+      - `nativeImagePaste: true` → **不拦键**（`return true`），CLI 自己读剪贴板并插入自己的临时路径。已实测：**Claude / OpenCode**（显示 `[image #1]`）。其余 CLI 全部保持 `false`，走下方路径粘贴。
+      - `nativeImagePaste: false` → app 拦键，先取文本；无文本则取图片地址 → `term.paste(地址)`。Terminal 永远走这条（shell 读不了剪贴板）。
+    - **`macCtrlVPaste: true`**：该 CLI 在 macOS 上把 **`ctrl+v`**（不是 `cmd+v`）作为粘贴键——**Pi** 就是这样（源码键位表：`windowsKeybindings ? ["alt+v","ctrl+v"] : "ctrl+v"`）。开启后该栏 `Ctrl+V` 也当粘贴，两个键都能用。**Terminal 不开**（Ctrl+V 在 shell 里是 `^V` literal-next）。
 
 ## 代码习惯
 
@@ -140,6 +145,7 @@ cd src-tauri && cargo test
 
 - 前端 TypeScript + React；后端 Rust（CommonJS Electron 已退役）。
 - **纯函数要有单测**：`src/lib/` 下的纯函数（布局去重、tab 排序、快捷键映射、清除命令检测、markdown 渲染等）用 `vitest`，随 `npm run test` / `check:pack` 跑。禁止只靠一次性临时脚本验证。
+- **macOS 顶部菜单不要带 Edit 加速键**：Tauri 默认菜单的 Edit 子菜单给 Cut/Copy/Paste/SelectAll 绑了 `Cmd+X/C/V/A`，而 **AppKit 在事件到达 WebView 之前就消费掉这些 key equivalent** —— 结果是 `Cmd+V` 的 keydown 根本不存在（只剩偶发的 keyup），xterm 的 `attachCustomKeyEventHandler` 看不到它。表现为「终端里 Cmd+V 粘贴完全没反应，Ctrl+V 却正常」。修法：`lib.rs` 自建菜单（`enable_macos_default_menu(false)` + `.menu(...)`），**App 菜单与 Quit/Fullscreen/Window 保留**（否则 `Cmd+Q` 也没了），但 Edit 项必须用普通 `MenuItem` 而不是 `PredefinedMenuItem`（后者在 `muda::items::predefined` 里硬编码了加速键）。真正的复制/粘贴/全选由 `clipboardAction` 在各 pane 内核执行。
 - **重东西懒加载**：`marked`（约 43KB）只在预览 `.md` 时才用，走 `src/lib/markdownRender.ts` 的动态 `import()`，拆成独立 chunk。懒加载的视图必须处理「未就绪」：`renderMarkdownSync` 返回 `null` 时**降级显示原文**（同字号同容器），不允许先空白再跳变。其余重依赖（xterm 等）是核心功能，**不要**盲目懒加载。
 - **spawn 网格常量不重复**：`120×40` / 最小 `20×5` 各写一次——`pty.rs`（`SPAWN_COLS`/`SPAWN_ROWS`/`MIN_FIT_COLS`/`MIN_FIT_ROWS`）与 `src/api/tui.ts`（同名常量），`termFitSafe.ts` 从后者 re-export。`pty.rs` 的 `spawn_grid_is_documented` 测试守住两边数值。
 - **平台条件编译只改 `cfg`，别删代码**：仅供单平台使用的函数用 `#[cfg_attr(not(windows), allow(dead_code))]` 保留编译（双端单测都能跑），不要用 `#[cfg]` 直接去掉——否则 dead_code 警告会淹没真问题。

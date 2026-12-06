@@ -111,6 +111,17 @@ function PaneImpl({
   const artifactsEnabled = capabilities
     ? capabilities.artifacts
     : pane.cliId !== "terminal";
+  // CLIs that bind their own paste-image key and read the clipboard directly.
+  // Terminal cannot (a shell has no clipboard access), so it keeps receiving a
+  // synthesized path from the app.
+  const nativeImagePaste = capabilities
+    ? capabilities.nativeImagePaste === true
+    : false;
+  // macOS CLIs that bind `ctrl+v` (Pi) — let both keys paste. Terminals keep
+  // Ctrl+V as `^V` literal-next.
+  const macCtrlVPaste = capabilities
+    ? capabilities.macCtrlVPaste === true
+    : false;
 
   // ↻ while resume offer is pending (canResume or layout-bound id); hide after dismiss.
   const showContinue =
@@ -306,6 +317,8 @@ function PaneImpl({
             <TerminalHost
               sessionId={pane.id}
               cliId={pane.cliId}
+              nativeImagePaste={nativeImagePaste}
+              macCtrlVPaste={macCtrlVPaste}
               visible={visible}
               onSubmitChat={submitChat}
               onUserComposing={userComposing}

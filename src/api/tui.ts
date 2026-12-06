@@ -119,6 +119,19 @@ type Capabilities = {
   resumeById: boolean;
   sessionBinding: boolean;
   artifacts: boolean;
+  /**
+   * The CLI handles "paste image" itself: it binds the key, reads the system
+   * clipboard, saves a temp file and inserts that path (`pi` does exactly
+   * this). When true the app must let the keystroke reach the PTY — a path we
+   * synthesize is never seen by them.
+   */
+  nativeImagePaste: boolean;
+  /**
+   * On macOS this CLI binds `ctrl+v` (not `cmd+v`) as its paste key — Pi does.
+   * The app then treats Ctrl+V as paste for that pane so both keys work;
+   * mac terminals otherwise reserve Ctrl+V for `^V` literal-next.
+   */
+  macCtrlVPaste: boolean;
 };
 
 type LaunchInfo = {
@@ -336,11 +349,28 @@ export const tui = {
   },
   clipboardRead: () => readText(),
   clipboardWrite: (text: string) => writeText(String(text ?? "")),
-  /** No-text clipboard image → path/URL/temp-PNG address to paste into a CLI. */
-  clipboardImageRef: (): Promise<string | null> =>
-    invoke<string | null>("clipboard_image_ref"),
-  clipboardAction: (ev: KeyboardEvent, hasSelection: boolean) =>
-    clipboardAction(ev, { hasSelection: !!hasSelection, isMac }),
+  /**
+   * No-text clipboard image → path/URL/temp-PNG address to paste into a CLI.
+   *
+   * `allowHtml` controls whether an `<img src>` from the clipboard HTML counts
+   * as an image. Pass `false` for the first probe so a copied web *article*
+   * (text + images) still pastes its text; only retry with `true` once the
+   * clipboard is known to hold no text.
+   */
+  clipboardImageRef: (opts?: { allowHtml?: boolean }): Promise<string | null> =>
+    invoke<string | null>("clipboard_image_ref", {
+      allowHtml: opts?.allowHtml ?? true,
+    }),
+  clipboardAction: (
+    ev: KeyboardEvent,
+    hasSelection: boolean,
+    opts?: { macCtrlVPastes?: boolean }
+  ) =>
+    clipboardAction(ev, {
+      hasSelection: !!hasSelection,
+      isMac,
+      macCtrlVPastes: !!opts?.macCtrlVPastes,
+    }),
   selectionDeleteAction: (ev: KeyboardEvent, hasSelection: boolean) =>
     selectionDeleteAction(ev, { hasSelection: !!hasSelection }),
   selectionDeletePayload,

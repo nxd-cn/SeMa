@@ -9,126 +9,315 @@
       "label": "Claude Code",
       "native": "claude",
       "protected": true,
-      "bin": { "candidates": ["claude"] },
-      "resume": { "continueArgs": ["--continue"], "idArgs": ["--resume", "{id}"] },
-      "capabilities": { "resume": true, "resumeById": true, "sessionBinding": true, "artifacts": true }
+      "bin": {
+        "candidates": [
+          "claude"
+        ]
+      },
+      "resume": {
+        "continueArgs": [
+          "--continue"
+        ],
+        "idArgs": [
+          "--resume",
+          "{id}"
+        ]
+      },
+      "capabilities": {
+        "resume": true,
+        "resumeById": true,
+        "sessionBinding": true,
+        "artifacts": true,
+        "nativeImagePaste": true
+      }
     },
     {
       "id": "cursor",
       "label": "Cursor Agent",
       "native": "cursor",
       "protected": true,
-      "bin": { "candidates": ["cursor-agent", "cursor"] },
-      "trustArgs": ["--trust"],
-      "resume": { "continueArgs": ["--continue"], "idArgs": ["--resume", "{id}"] },
-      "capabilities": { "resume": true, "resumeById": true, "sessionBinding": true, "artifacts": true }
+      "bin": {
+        "candidates": [
+          "cursor-agent",
+          "cursor"
+        ]
+      },
+      "trustArgs": [
+        "--trust"
+      ],
+      "resume": {
+        "continueArgs": [
+          "--continue"
+        ],
+        "idArgs": [
+          "--resume",
+          "{id}"
+        ]
+      },
+      "capabilities": {
+        "resume": true,
+        "resumeById": true,
+        "sessionBinding": true,
+        "artifacts": true
+      }
     },
     {
       "id": "opencode",
       "label": "OpenCode",
       "native": "opencode",
       "protected": true,
-      "bin": { "candidates": ["opencode"] },
-      "resume": { "continueArgs": [], "idArgs": ["--session", "{id}"] },
-      "capabilities": { "resume": true, "resumeById": true, "sessionBinding": true, "artifacts": true }
+      "bin": {
+        "candidates": [
+          "opencode"
+        ]
+      },
+      "resume": {
+        "continueArgs": [],
+        "idArgs": [
+          "--session",
+          "{id}"
+        ]
+      },
+      "capabilities": {
+        "resume": true,
+        "resumeById": true,
+        "sessionBinding": true,
+        "artifacts": true,
+        "nativeImagePaste": true
+      }
     },
     {
       "id": "kimi",
       "label": "Kimi Code",
       "native": "kimi",
       "protected": true,
-      "bin": { "candidates": ["kimi"] },
-      "trustArgs": ["--yolo"],
-      "resume": { "continueArgs": ["--continue"], "idArgs": ["--session", "{id}"] },
-      "capabilities": { "resume": true, "resumeById": true, "sessionBinding": true, "artifacts": true }
+      "bin": {
+        "candidates": [
+          "kimi"
+        ]
+      },
+      "trustArgs": [
+        "--yolo"
+      ],
+      "resume": {
+        "continueArgs": [
+          "--continue"
+        ],
+        "idArgs": [
+          "--session",
+          "{id}"
+        ]
+      },
+      "capabilities": {
+        "resume": true,
+        "resumeById": true,
+        "sessionBinding": true,
+        "artifacts": true
+      }
     },
     {
       "id": "codex",
       "label": "Codex",
       "native": "codex",
       "protected": true,
-      "bin": { "candidates": ["codex"] },
-      "resume": { "continueArgs": ["resume", "--last"], "idArgs": ["resume", "{id}"] },
-      "capabilities": { "resume": true, "resumeById": true, "sessionBinding": true, "artifacts": true }
+      "bin": {
+        "candidates": [
+          "codex"
+        ]
+      },
+      "resume": {
+        "continueArgs": [
+          "resume",
+          "--last"
+        ],
+        "idArgs": [
+          "resume",
+          "{id}"
+        ]
+      },
+      "capabilities": {
+        "resume": true,
+        "resumeById": true,
+        "sessionBinding": true,
+        "artifacts": true
+      }
     },
     {
       "id": "gemini",
       "label": "Gemini",
       "native": "gemini",
       "protected": true,
-      "bin": { "candidates": ["gemini"] },
-      "trustArgs": ["--skip-trust"],
-      "resume": { "continueArgs": ["--resume"], "idArgs": ["--resume", "{id}"] },
-      "capabilities": { "resume": true, "resumeById": true, "sessionBinding": true, "artifacts": true }
+      "bin": {
+        "candidates": [
+          "gemini"
+        ]
+      },
+      "trustArgs": [
+        "--skip-trust"
+      ],
+      "resume": {
+        "continueArgs": [
+          "--resume"
+        ],
+        "idArgs": [
+          "--resume",
+          "{id}"
+        ]
+      },
+      "capabilities": {
+        "resume": true,
+        "resumeById": true,
+        "sessionBinding": true,
+        "artifacts": true
+      }
     },
     {
       "id": "pi",
       "label": "Pi",
       "native": "pi",
       "protected": true,
-      "bin": { "candidates": ["pi"] },
-      "resume": { "continueArgs": ["--continue"], "idArgs": ["--session", "{id}"] },
-      "capabilities": { "resume": true, "resumeById": true, "sessionBinding": true, "artifacts": true }
+      "bin": {
+        "candidates": [
+          "pi"
+        ]
+      },
+      "resume": {
+        "continueArgs": [
+          "--continue"
+        ],
+        "idArgs": [
+          "--session",
+          "{id}"
+        ]
+      },
+      "capabilities": {
+        "resume": true,
+        "resumeById": true,
+        "sessionBinding": true,
+        "artifacts": true,
+        "macCtrlVPaste": true
+      }
     },
     {
       "id": "aider",
       "label": "Aider",
-      "bin": { "candidates": ["aider"] }
+      "bin": {
+        "candidates": [
+          "aider"
+        ]
+      },
+      "capabilities": {}
     },
     {
       "id": "copilot",
       "label": "GitHub Copilot CLI",
-      "bin": { "candidates": ["copilot"] }
+      "bin": {
+        "candidates": [
+          "copilot"
+        ]
+      },
+      "capabilities": {}
     },
     {
       "id": "amp",
       "label": "Amp",
-      "bin": { "candidates": ["amp"] }
+      "bin": {
+        "candidates": [
+          "amp"
+        ]
+      },
+      "capabilities": {}
     },
     {
       "id": "goose",
       "label": "Goose",
-      "bin": { "candidates": ["goose"] }
+      "bin": {
+        "candidates": [
+          "goose"
+        ]
+      },
+      "capabilities": {}
     },
     {
       "id": "crush",
       "label": "Crush",
-      "bin": { "candidates": ["crush"] }
+      "bin": {
+        "candidates": [
+          "crush"
+        ]
+      },
+      "capabilities": {}
     },
     {
       "id": "qwen",
       "label": "Qwen Code",
-      "bin": { "candidates": ["qwen"] }
+      "bin": {
+        "candidates": [
+          "qwen"
+        ]
+      },
+      "capabilities": {}
     },
     {
       "id": "cline",
       "label": "Cline",
-      "bin": { "candidates": ["cline"] }
+      "bin": {
+        "candidates": [
+          "cline"
+        ]
+      },
+      "capabilities": {}
     },
     {
       "id": "droid",
       "label": "Factory Droid",
-      "bin": { "candidates": ["droid"] }
+      "bin": {
+        "candidates": [
+          "droid"
+        ]
+      },
+      "capabilities": {}
     },
     {
       "id": "openhands",
       "label": "OpenHands",
-      "bin": { "candidates": ["openhands"] }
+      "bin": {
+        "candidates": [
+          "openhands"
+        ]
+      },
+      "capabilities": {}
     },
     {
       "id": "amazon-q",
       "label": "Amazon Q",
-      "bin": { "candidates": ["q"] }
+      "bin": {
+        "candidates": [
+          "q"
+        ]
+      },
+      "capabilities": {}
     },
     {
       "id": "kiro",
       "label": "Kiro CLI",
-      "bin": { "candidates": ["kiro-cli", "kiro"] }
+      "bin": {
+        "candidates": [
+          "kiro-cli",
+          "kiro"
+        ]
+      },
+      "capabilities": {}
     },
     {
       "id": "augment",
       "label": "Augment CLI",
-      "bin": { "candidates": ["augment"] }
+      "bin": {
+        "candidates": [
+          "augment"
+        ]
+      },
+      "capabilities": {}
     }
   ]
 }

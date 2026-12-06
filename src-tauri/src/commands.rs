@@ -623,9 +623,13 @@ pub fn session_resize(
 /// the app cache. `None` when there is no image. Win + Mac share this path.
 /// Blocking clipboard/PNG work runs off the UI thread.
 #[tauri::command]
-pub async fn clipboard_image_ref(app: AppHandle) -> Option<String> {
+pub async fn clipboard_image_ref(
+    app: AppHandle,
+    allow_html: Option<bool>,
+) -> Option<String> {
+    let allow_html = allow_html.unwrap_or(true);
     tokio::task::spawn_blocking(move || {
-        crate::clipboard_image::read_clipboard_image_ref(&app)
+        crate::clipboard_image::read_clipboard_image_ref(&app, allow_html)
     })
     .await
     .ok()

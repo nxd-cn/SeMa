@@ -35,6 +35,18 @@ pub fn run() {
     enrich_path_for_gui_launch();
 
     tauri::Builder::default()
+        // macOS: Tauri installs a default menu whose Edit submenu binds Cmd+C /
+        // Cmd+V / Cmd+A as accelerators. AppKit consumes those key equivalents
+        // before the webview sees them, so `Cmd+V` never reaches xterm — the
+        // keydown is simply missing and only a stray keyup arrives. That is why
+        // paste-on-Cmd+V did nothing while Ctrl+V worked.
+        //
+        // We build the same menu minus those accelerators: the App submenu
+        // (About/Hide/Quit) and View/Window/Help stay, and copy/paste/select-all
+        // are handled by `clipboardAction` inside each pane.
+        .menu(macos_menu_without_edit_accels)
+        // Never let Tauri install its accelerator-bearing default on top.
+        .enable_macos_default_menu(false)
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_process::init())
@@ -235,4 +247,97 @@ fn kill_self_process_tree() {
 #[allow(dead_code)]
 fn _arc_marker() -> Arc<()> {
     Arc::new(())
+}
+
+/// macOS menu: the default Tauri menu without the Edit accelerators.
+///
+/// AppKit resolves menu key equivalents before delivering the event to the
+/// webview, so a Cmd+V accelerator here makes `Cmd+V` invisible to xterm. The
+/// pane handles copy/paste/select-all itself, so those items only need to exist
+/// for discoverability — the plain-letter keys are left unbound.
+///
+/// Everything else (About / Hide / Quit, View › Fullscreen, Window, Help) is
+/// kept so the app still behaves like a normal macOS app: dropping the whole
+/// menu would also drop Cmd+Q and the app menu.
+#[cfg(target_os = "macos")]
+fn macos_menu_without_edit_accels<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+) -> tauri::Result<tauri::menu::Menu<R>> {
+    use tauri::menu::{Menu, PredefinedMenuItem, Submenu};
+
+    let pkg = app.package_info();
+    let about = tauri::menu::AboutMetadata {
+        name: Some(pkg.name.clone()),
+        version: Some(pkg.version.to_string()),
+        ..Default::default()
+    };
+
+    let app_menu = Submenu::with_items(
+        app,
+        pkg.name.clone(),
+        true,
+        &[
+            &PredefinedMenuItem::about(app, None, Some(about))?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::services(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::hide(app, None)?,
+            &PredefinedMenuItem::hide_others(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            // `quit` needs Cmd+Q, which the webview never uses — safe to keep.
+            &PredefinedMenuItem::quit(app, None)?,
+        ],
+    )?;
+
+    // Plain items, NOT `PredefinedMenuItem`: muda hard-codes Cmd+C / Cmd+V /
+    // Cmd+X / Cmd+A accelerators on those (see `muda::items::predefined`), which
+    // is exactly what swallowed Cmd+V before. `MenuItem` with no accelerator
+    // performs no action, so these exist only as visual affordances — the real
+    // copy/paste/select-all runs in `clipboardAction` per pane.
+    use tauri::menu::MenuItem;
+    let edit_menu = Submenu::with_items(
+        app,
+        "Edit",
+        true,
+        &[
+            &MenuItem::with_id(app, "edit-cut", "Cut", true, None::<&str>)?,
+            &MenuItem::with_id(app, "edit-copy", "Copy", true, None::<&str>)?,
+            &MenuItem::with_id(app, "edit-paste", "Paste", true, None::<&str>)?,
+            &MenuItem::with_id(app, "edit-select-all", "Select All", true, None::<&str>)?,
+        ],
+    )?;
+
+    let view_menu = Submenu::with_items(
+        app,
+        "View",
+        true,
+        &[&PredefinedMenuItem::fullscreen(app, None)?],
+    )?;
+
+    let window_menu = Submenu::with_items(
+        app,
+        "Window",
+        true,
+        &[
+            &PredefinedMenuItem::minimize(app, None)?,
+            &PredefinedMenuItem::maximize(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::close_window(app, None)?,
+        ],
+    )?;
+
+    let help_menu = Submenu::with_items(app, "Help", true, &[])?;
+
+    Menu::with_items(
+        app,
+        &[&app_menu, &edit_menu, &view_menu, &window_menu, &help_menu],
+    )
+}
+
+/// Non-macOS: no custom menu (Windows/Linux render none by default).
+#[cfg(not(target_os = "macos"))]
+fn macos_menu_without_edit_accels<R: tauri::Runtime>(
+    _app: &tauri::AppHandle<R>,
+) -> tauri::Result<tauri::menu::Menu<R>> {
+    tauri::menu::Menu::new(_app)
 }

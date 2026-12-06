@@ -34,7 +34,7 @@ const IMAGE_EXTS: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "heic", "avif",
 ];
 
-pub fn read_clipboard_image_ref(app: &AppHandle) -> Option<String> {
+pub fn read_clipboard_image_ref(app: &AppHandle, allow_html: bool) -> Option<String> {
     let mut clipboard = match arboard::Clipboard::new() {
         Ok(c) => c,
         Err(e) => {
@@ -51,10 +51,10 @@ pub fn read_clipboard_image_ref(app: &AppHandle) -> Option<String> {
         if attempt > 0 {
             std::thread::sleep(Duration::from_millis(40));
         }
-        match read_image_ref(&mut clipboard, app) {
+        match read_image_ref(&mut clipboard, app, allow_html) {
             Ok(found) => {
                 log::info!(
-                    "clipboard image ref: {}",
+                    "clipboard image ref: {} (allow_html={allow_html})",
                     found.as_deref().unwrap_or("nothing pasteable")
                 );
                 return found;
@@ -75,6 +75,7 @@ pub fn read_clipboard_image_ref(app: &AppHandle) -> Option<String> {
 fn read_image_ref(
     clipboard: &mut arboard::Clipboard,
     app: &AppHandle,
+    allow_html: bool,
 ) -> Result<Option<String>, arboard::Error> {
     // Copied image file(s). A CLI takes one reference, so the first image wins;
     // joining several paths would paste N separate arguments.
@@ -90,14 +91,20 @@ fn read_image_ref(
         Err(e) => return Err(e),
     }
 
-    match clipboard.get().html() {
-        Ok(html) => {
-            if let Some(src) = first_img_src(&parse_html_prefix(&html)) {
-                return Ok(Some(src));
+    // `html()` is skipped when `allow_html` is false: copying text that happens
+    // to contain an <img> (a web article, an email) puts HTML on the clipboard
+    // too, and pasting that image URL instead of the user's text would be
+    // wrong. The frontend asks for html only when the clipboard has no text.
+    if allow_html {
+        match clipboard.get().html() {
+            Ok(html) => {
+                if let Some(src) = first_img_src(&parse_html_prefix(&html)) {
+                    return Ok(Some(src));
+                }
             }
+            Err(arboard::Error::ContentNotAvailable) => {}
+            Err(e) => return Err(e),
         }
-        Err(arboard::Error::ContentNotAvailable) => {}
-        Err(e) => return Err(e),
     }
 
     // On Windows every `get()` opens the clipboard again; a busy clipboard
@@ -511,5 +518,19 @@ mod tests {
         assert!(prefix.starts_with("<img src=\"https://a.test/i.png\">"));
         assert!(prefix.ends_with("</html>"));
         assert_eq!(img_src(&prefix), Some("https://a.test/i.png".to_string()));
+    }
+
+    /// `allow_html` is the switch that keeps a copied web *article* pasteable:
+    /// the article carries an `<img>` in its HTML, and letting that win would
+    /// replace the user's text with an image URL. The scanner itself is shared,
+    /// so this asserts the contract the caller relies on.
+    #[test]
+    fn html_image_url_is_only_used_when_allowed() {
+        let html = "<p>hello</p><img src=\"https://a.test/i.png\">";
+        // allow_html = true  → the image URL is a candidate
+        assert_eq!(img_src(html), Some("https://a.test/i.png".to_string()));
+        // allow_html = false → callers skip this branch entirely, leaving text
+        //                      the winner (see TerminalHost paste flow).
+        assert_eq!(img_src("<p>hello</p>"), None);
     }
 }

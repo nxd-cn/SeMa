@@ -37,6 +37,18 @@ type Props = {
   sessionId: string;
   /** System Terminal needs a visible caret; Ink AI CLIs hide the hardware one. */
   cliId: string;
+  /**
+   * The CLI reads the clipboard itself on its paste key, so forwarded image
+   * pastes must go to the CLI instead of being replaced by a path.
+   * See `Capabilities.nativeImagePaste`.
+   */
+  nativeImagePaste?: boolean;
+  /**
+   * macOS only: this CLI binds `ctrl+v` as its paste key, so the app treats
+   * Ctrl+V as paste for this pane too. Off for the system shell, where Ctrl+V
+   * means `^V` literal-next.
+   */
+  macCtrlVPaste?: boolean;
   visible: boolean;
   onSubmitChat: () => void;
   /** Non-submit PTY write (typing / paste) — parent may disarm activity pulse. */
@@ -73,6 +85,8 @@ function focusTerm(term: Terminal) {
 export default function TerminalHost({
   sessionId,
   cliId,
+  nativeImagePaste = false,
+  macCtrlVPaste = false,
   visible,
   onSubmitChat,
   onUserComposing,
@@ -88,6 +102,12 @@ export default function TerminalHost({
   const fitPaneRef = useRef<(opts?: { force?: boolean }) => void>(() => {});
   const scheduleFitRef = useRef<() => void>(() => {});
   const visibleRef = useRef(visible);
+  // Read inside the key handler through a ref: adding it to the mount effect's
+  // deps would tear down and rebuild the whole terminal.
+  const nativeImagePasteRef = useRef(nativeImagePaste);
+  nativeImagePasteRef.current = nativeImagePaste;
+  const macCtrlVPasteRef = useRef(macCtrlVPaste);
+  macCtrlVPasteRef.current = macCtrlVPaste;
   const clearBufRef = useRef("");
   const termFontSize = useAppStore((s) => s.termFontSize);
   const setTermFontSize = useAppStore((s) => s.setTermFontSize);
@@ -277,6 +297,24 @@ export default function TerminalHost({
       void tui.write(sessionId, data);
     };
 
+    /**
+     * Paste through xterm's paste channel instead of writing the raw string.
+     *
+     * `term.paste()` normalizes `\n` → `\r` and wraps the text in
+     * `ESC[200~ … ESC[201~` when the app enabled bracketed paste. Without that
+     * wrapper a TUI sees the paste as a burst of keystrokes and folds it into a
+     * collapsed block. It ends up firing `onData`, so the hooks in
+     * `writeToSession` still run exactly once.
+     */
+    const pasteToSession = (data: string) => {
+      if (!data) return;
+      try {
+        term.paste(data);
+      } catch {
+        writeToSession(data);
+      }
+    };
+
     // IME punctuation commits (，。？！ 等) can be dropped by xterm 5.5 on both
     // WKWebView and WebView2: the commit's `input` event is ignored and the
     // textarea diff runs before the IME writes, so the char only appears on the
@@ -355,7 +393,9 @@ export default function TerminalHost({
         return false;
       }
 
-      const action = tui.clipboardAction(ev, term.hasSelection());
+      const action = tui.clipboardAction(ev, term.hasSelection(), {
+        macCtrlVPastes: macCtrlVPasteRef.current,
+      });
       if (action === "copy") {
         ev.preventDefault();
         ev.stopPropagation();
@@ -363,9 +403,55 @@ export default function TerminalHost({
         return false;
       }
       if (action === "paste") {
+        // macOS CLIs whose paste binding is `ctrl+v` (Pi): xterm produces no
+        // bytes for a bare Cmd+letter, so Cmd+V dies before the PTY. Translate
+        // both Cmd+V and Ctrl+V into the control byte the CLI matches on
+        // (Ctrl+V = 0x16) and let the CLI read the clipboard itself.
+        if (macCtrlVPasteRef.current && tui.isMac) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          void tui.write(sessionId, "\x16");
+          return false;
+        }
+        // Two distinct paths, chosen by CLI capability — decided synchronously,
+        // which is what `attachCustomKeyEventHandler` requires.
+        //
+        // CLIs with native image paste (Claude, OpenCode) bind the key, read the
+        // system clipboard, save the image to a temp file and insert that path
+        // themselves. They never inspect pasted *text*, so a synthesized path is
+        // useless to them — hand the key back to xterm untouched (`return true`)
+        // and let the CLI do the whole job.
+        //
+        // Everything else (Terminal, and any catalog entry without the flag)
+        // gets the address we build: copied file path / web-image URL / temp PNG.
+        if (nativeImagePasteRef.current) {
+          return true;
+        }
         ev.preventDefault();
         ev.stopPropagation();
         void (async () => {
+          // Order matters, and it is why this is two probes:
+          //
+          // 1. Copied image **file** (Finder/Explorer) and raw bitmaps beat
+          //    text — the clipboard also carries a text form that is only the
+          //    *file name*, so reading text first pasted `shot.png` and the CLI
+          //    could not open it.
+          // 2. HTML `<img src>` must lose to text: copying a web article puts
+          //    both on the clipboard, and pasting an image URL instead of the
+          //    user's text would be wrong. So html is only consulted when there
+          //    is no text at all.
+          try {
+            const fileOrBitmap = await tui.clipboardImageRef({
+              allowHtml: false,
+            });
+            if (fileOrBitmap) {
+              pasteToSession(fileOrBitmap);
+              return;
+            }
+          } catch {
+            /* clipboard busy / no image — fall through */
+          }
+
           let text = "";
           try {
             text = await tui.clipboardRead();
@@ -373,16 +459,16 @@ export default function TerminalHost({
             text = "";
           }
           if (text) {
-            writeToSession(text);
+            pasteToSession(text);
             return;
           }
-          // No text on the clipboard: if it holds an image, paste its address
-          // (copied file path / web-image URL / temp PNG) instead.
+
+          // No text: a copied web image (HTML `<img src>`) is the last chance.
           try {
-            const ref = await tui.clipboardImageRef();
-            if (ref) writeToSession(ref);
+            const htmlImage = await tui.clipboardImageRef({ allowHtml: true });
+            if (htmlImage) pasteToSession(htmlImage);
           } catch {
-            /* no image or clipboard unavailable — nothing to paste */
+            /* nothing pasteable */
           }
         })();
         return false;
