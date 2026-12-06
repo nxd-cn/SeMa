@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "SeMa desktop permissions",
+  "description": "sema desktop permissions",
   "windows": ["main"],
   "permissions": [
     "core:default",

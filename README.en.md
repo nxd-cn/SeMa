@@ -1,4 +1,4 @@
-# SeMa
+# sema
 
 Cross-platform (**Windows / macOS**) desktop app for managing multiple AI CLI sessions in one window.
 
@@ -44,17 +44,17 @@ Artifacts land under `src-tauri/target/release/bundle/` (macOS `.app`/`.dmg`; Wi
 
 GitHub Release macOS builds are **unsigned / not notarized**. Gatekeeper may show “damaged” — that is quarantine, not a corrupt file.
 
-After dragging `SeMa.app` into Applications, run:
+After dragging `sema.app` into Applications, run:
 
 ```bash
-xattr -cr /Applications/SeMa.app
+xattr -cr /Applications/sema.app
 ```
 
-Then open SeMa. Proper public distribution needs an Apple Developer ID signature and notarization.
+Then open sema. Proper public distribution needs an Apple Developer ID signature and notarization.
 
 ### Auto-update
 
-Installed SeMa checks GitHub Releases on launch. If a newer version exists, clickable **Update** text appears at the bottom of the sidebar (shows **Updating...** while downloading/installing). Otherwise **Check** re-runs the check (**Checking...** while in progress); failures show under the version label.
+Installed sema checks GitHub Releases on launch. If a newer version exists, clickable **Update** text appears at the bottom of the sidebar (shows **Updating...** while downloading/installing). Otherwise **Check** re-runs the check (**Checking...** while in progress); failures show under the version label.
 
 Release CI needs these repository Secrets (private key is `.tauri/sema.key` locally — never commit it):
 
@@ -79,19 +79,19 @@ Push a `v*` tag (e.g. `git tag v1.2.3 && git push origin v1.2.3`), or run the `r
 6. **Rename tab**: double-click a sidebar tab to edit its label; clear the field to restore the folder name.  
 7. **Terminal**: always listed as **Terminal** in the CLI picker (no shell name in the label). Spawns `cmd` via `%COMSPEC%` on Windows, or `$SHELL` (fallback zsh/bash) on macOS. No resume, no ↻.
 
-### Shortcuts (only while SeMa is the focused window)
+### Shortcuts (only while sema is the focused window)
 
 | Action | macOS | Windows |
 |--------|--------|---------|
 | New session | `⌘⇧N` | `Ctrl+Shift+N` |
 | Toggle sidebar | `⌘⇧B` | `Ctrl+Shift+B` |
 
-Not global OS hotkeys — inactive when SeMa is in the background.
+Not global OS hotkeys — inactive when sema is in the background.
 
 ### Pane chrome
 
 - Top: cwd path; **↻** resume when history exists; **⤢** detach when split; **×** close.  
-- Bottom: read-only Git branch (icon + name, or `~`). No branch switching in SeMa.  
+- Bottom: read-only Git branch (icon + name, or `~`). No branch switching in sema.  
 - Unread groups: blue dot + toast.
 
 Sessions open as **new chats** by default (no auto-resume).
@@ -105,8 +105,8 @@ Sessions open as **new chats** by default (no auto-resume).
 
 | Purpose | Windows | macOS |
 |---------|---------|--------|
-| SeMa prefs / cache | `%APPDATA%\com.sema.app\` | `~/Library/Application Support/com.sema.app/` |
-| CLI transcripts | Owned by each CLI (SeMa does not store them) | same |
+| sema prefs / cache | `%APPDATA%\com.sema.app\` | `~/Library/Application Support/com.sema.app/` |
+| CLI transcripts | Owned by each CLI (sema does not store them) | same |
 
 ## Architecture
 

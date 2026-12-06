@@ -1093,7 +1093,7 @@ export default function App() {
     }
   }, []);
 
-  // In-app only: key events fire solely while SeMa's window is focused.
+  // In-app only: key events fire solely while sema's window is focused.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const opts = { isMac: tui.isMac };

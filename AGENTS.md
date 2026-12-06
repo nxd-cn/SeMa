@@ -1,4 +1,4 @@
-# AGENTS.md — SeMa
+# AGENTS.md — sema
 
 跨平台桌面应用（**Windows / macOS**）：**多 AI CLI 会话管理器**（Tauri 2 + Rust + React/TypeScript + xterm.js + portable-pty）。按项目目录打开 Claude / Cursor Agent / OpenCode / Codex / Gemini / Pi / Kimi Code，以及系统 **Terminal**（Win `cmd` / Mac `$SHELL`），支持分栏、续聊、侧栏折叠、活跃脉冲与未读。
 
@@ -18,7 +18,7 @@
 | PATH / 探测 | `where`；优先 `.cmd/.exe/.bat` | `which`；Homebrew 常在 `/opt/homebrew/bin` |
 | Spawn | 默认 shell-first：`cmd /d /s /c "<命令名> ..."`（**无回显**；不用 `where` 的 `.cmd` 绝对路径） | 默认 shell-first：`$SHELL -ilc '<命令名> ...'`（**无回显**）；alias 不 `exec` |
 | CLI catalog | `src-tauri/resources/cli-catalog.json`；远程签名覆盖；缓存 `%APPDATA%/com.sema.app/catalog.*` | 同左；缓存 `~/Library/Application Support/com.sema.app/catalog.*` |
-| 用户数据（SeMa） | `%APPDATA%/com.sema.app/`（Tauri app data） | `~/Library/Application Support/com.sema.app/` |
+| 用户数据（sema） | `%APPDATA%/com.sema.app/`（Tauri app data） | `~/Library/Application Support/com.sema.app/` |
 | 任务栏 / Dock | AUMID / identifier `com.sema.app`；`icon.ico` / 满幅 `icon.png`（勿加透明边） | Dock 用带边距的 `icon.icns`（源 `icon-mac.png`：内容约 86% + 透明外边距，避免比别的 App 大一圈）。**不要**用满幅 `icon.png` 直接 `tauri icon` 覆盖 `.icns`；重做 icns：`magick icon.png -background none -gravity center -extent 116.279% PNG32:icon-mac.png`，再 `iconutil` 打进 `icon.icns`。换标后须重编 |
 | 窗口顶栏 UI | 侧栏 `+` + 内容区 `#cli-toolbar`（折叠 + CLI） | Overlay 顶栏 `MacTitleBar`（`+` / 折叠 / CLI）；侧栏无 `+`、无 `#cli-toolbar`（`tauri.macos.conf.json`） |
 | Git 分支底栏 | 同左：只读 `git_branch`；失败/`~` 不崩溃 | 同左；`where`/`which` 找 git；Win `.cmd` 走 `cmd.exe /c` |
@@ -65,7 +65,7 @@ cd src-tauri && cargo test
 
 - **PATH**：Windows `where` + 优先 `.cmd/.exe`；macOS/Linux `which`。Mac GUI 启动时 PATH 很窄：`platform::enrich_path_for_gui_launch` 补 Homebrew、`~/.local/bin`、`~/.npm-global/bin`、`~/bin`、OpenCode 官方安装脚本默认的 `~/.opencode/bin`、以及 Kimi Code 官方安装脚本默认的 `~/.kimi-code/bin`（不改 Windows）。**Windows GUI**：`where` / git 的 `cmd.exe` 探测必须设 `CREATE_NO_WINDOW`（对齐旧 Electron `windowsHide`），否则启动/底栏会连闪黑框并拖慢感知启动
 - **空布局启动**：两边无 `layout` 时都保持空白（关光全部会话会清 `layout`/`split`/`last`）
-- **启动首帧**：两边 `backgroundColor: #1e1e1e` + `index.html` 内联同色兜底。**仅 Windows**（`tauri.windows.conf.json`）主窗 `visible: false`，前端首帧 paint 后再 `show()`（修安装包 WebView2 白屏）。**macOS 不要** `visible: false`——hidden + `show()` 在 WKWebView 上不可靠，窗口会一直不出现。平台 conf 按 RFC 7396 **整段替换** `app.windows` 数组，所以 `tauri.windows.conf.json` / `tauri.macos.conf.json` 必须重写完整窗口字段（含 `title: "SeMa"`），不能只写差分。`detect_tools` 在 setup 后台线程跑，不挡首帧（`cli_list` 在 tools 仍空时会 refresh）
+- **启动首帧**：两边 `backgroundColor: #1e1e1e` + `index.html` 内联同色兜底。**仅 Windows**（`tauri.windows.conf.json`）主窗 `visible: false`，前端首帧 paint 后再 `show()`（修安装包 WebView2 白屏）。**macOS 不要** `visible: false`——hidden + `show()` 在 WKWebView 上不可靠，窗口会一直不出现。平台 conf 按 RFC 7396 **整段替换** `app.windows` 数组，所以 `tauri.windows.conf.json` / `tauri.macos.conf.json` 必须重写完整窗口字段（含 `title: "sema"`），不能只写差分。`detect_tools` 在 setup 后台线程跑，不挡首帧（`cli_list` 在 tools 仍空时会 refresh）
 - **前端缓存 / 自动更新**：打包后禁用了页面右键，无法手动刷新。Win WebView2 / Mac WKWebView 可能缓存旧 `index.html` 与 hashed 资源。正式包在 `package` 版本相对 `webview-asset-version.txt`（app data）变化时 `clear_all_browsing_data` + `reload`（`webview_cache.rs`；`debug_assertions` 跳过）。发版须抬版本号（CI 已从 tag 写回），同版本重装不会再清一次
 - **图标**：`src-tauri/icons/`（打包必需：`32x32` / `128x128` / `128x128@2x` / `icon.icns` / `icon.ico`；Win 满幅源 `icon.png`；Mac Dock 源 `icon-mac.png` → `icon.icns`）。勿提交 Store/UWP/`ios`/`android` 多余尺寸。换标后须重编（dev 缓存可能仍嵌旧图；Mac 可 `cargo clean -p sema`）
 - **窗口顶栏**：仅 macOS — `titleBarStyle: Overlay`、`MacTitleBar` 高 38px 与红绿灯同条；Win 保持侧栏 `+` + `#cli-toolbar`。设计见 `docs/superpowers/specs/2026-08-08-macos-titlebar-toolbar-design.md`
@@ -82,7 +82,7 @@ cd src-tauri && cargo test
 - **Cursor 会话绑定**：只认存在 `store.db` 的目录；无效 id 的 ↻ 回退 last-in-cwd（OpenCode 在 Mac 仍不传 `--continue`）
 - **同目录多分栏续聊**：优先绑定 `cliSessionId`；否则最新未占用 + claim；**新开栏不要在 spawn 时 discover**，仅该栏用户提交后 discover。CLI `/clear`（`/new`/`/reset`）会换新会话 id：输入检测后立刻清绑定并 rediscover；提交后短轮询 + 回合 idle / ↻ / 恢复时 `follow` 到更新的未占用 id
 - **终端选区 / 剪贴板**：右键菜单两边相同。Win `Ctrl(+Shift)+C/V`；Mac `Cmd+C/V`。仅 Windows：`Ctrl+Z` → `\x1f`（禁止 `\x1a` EOF）。`Ctrl+U` → `\x15`
-- **应用内快捷键**（仅 SeMa 窗口前台生效，非 OS 全局热键；避免裸 Ctrl+N/B 抢 PTY readline）：
+- **应用内快捷键**（仅 sema 窗口前台生效，非 OS 全局热键；避免裸 Ctrl+N/B 抢 PTY readline）：
   - 新建会话：Mac `⌘⇧N` / Win `Ctrl+Shift+N`（`src/lib/newSessionKeys.ts`）
   - 显隐侧栏：Mac `⌘⇧B` / Win `Ctrl+Shift+B`（`src/lib/sidebarToggleKeys.ts`）
 - **自定义滚动条**（Win + Mac，`ChromeScrollbar`）：Mac WKWebView 忽略 `::-webkit-scrollbar`，隐藏原生条后用 DOM 画 chrome 色（`#252526` 轨、`#3c3c3c` 块、hover `#094771`）。
@@ -90,7 +90,7 @@ cd src-tauri && cargo test
   - 侧栏 tag 纵向：`#tabs` 可滚轮/触控板上下滚，**不展示滚动条**（`scrollbar-width: none` + 隐藏 webkit 条）
 - **中文 IME / CapsLock**：Mac 预编辑中途 CapsLock 切英文会双发（xterm 5.5）；`compositionstart` 起短时去重相同 `onData`（仅 Mac）。吞 CapsLock keydown（含 `code`，Win 亦安全）。`imeAnchor.ts` 钉 IME 到反色光标格（Win + Mac）。**IME 标点兜底**（`imeCommitFallback.ts`，Win + Mac、CLI 无关）：xterm 5.5 会丢 IME 直接提交的非 ASCII 文本（`input` 事件被忽略、textarea diff 早于 IME 写入），表现为标点要按两次才上屏；提交后 60ms 内若 xterm 未把该文本发给 PTY 则补发一次（用发送序号去重，不碰正常按键/组合路径）
 - **未读角标**：按未读组数同步；macOS Dock badge；Windows `set_overlay_icon`（`badge.rs` 生成 32×32 数字图，不用 `set_badge_count` / 不闪烁任务栏）。窗口失焦也算「不在看」；关窗 / 退出时清零
-- **Windows 安装包**：默认只打 NSIS（`SeMa_*_x64-setup.exe`）；MSI/WiX 卸载易被残留进程卡住，已从默认 targets 去掉
+- **Windows 安装包**：默认只打 NSIS（`sema_*_x64-setup.exe`）；MSI/WiX 卸载易被残留进程卡住，已从默认 targets 去掉
 - **Windows 退出**：关窗时后台 `kill_all` + `taskkill /T` 清进程树，并 `exit(0)`，避免关窗后残留挡卸载
 
 ### Commands / events（常用）
@@ -153,5 +153,5 @@ cd src-tauri && cargo test
 - 不要为修一边而改坏另一边；单边问题用平台分支。
 - 不要只按单一 OS 假设改 PATH、spawn、路径或续聊参数。
 - 不要默认自动续聊打开会话。
-- 不要把 transcript / 会话内容存进 SeMa。
+- 不要把 transcript / 会话内容存进 sema。
 - 不要引入重型前端框架堆栈（保持 Vite + React + Zustand 量级）。

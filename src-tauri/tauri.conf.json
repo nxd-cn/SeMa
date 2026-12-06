@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "SeMa",
-  "mainBinaryName": "SeMa",
+  "productName": "sema",
+  "mainBinaryName": "sema",
   "version": "../package.json",
   "identifier": "com.sema.app",
   "build": {
@@ -14,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "SeMa",
+        "title": "sema",
         "width": 1100,
         "height": 700,
         "resizable": true,
@@ -42,7 +42,7 @@
     ],
     "macOS": {
       "minimumSystemVersion": "10.15",
-      "bundleName": "SeMa"
+      "bundleName": "sema"
     },
     "windows": {
       "nsis": {

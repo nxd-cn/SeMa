@@ -1,6 +1,6 @@
 //! Bust WebView HTTP/disk cache when the app version changes.
 //!
-//! Packaged SeMa loads the UI over Tauri's custom protocol. Win WebView2 /
+//! Packaged sema loads the UI over Tauri's custom protocol. Win WebView2 /
 //! Mac WKWebView can keep a stale `index.html` + hashed assets after an
 //! updater install; the page has no context-menu refresh. Track the last
 //! cleared package version under app data and clear + reload once per bump.

@@ -439,7 +439,7 @@ pub async fn session_respawn(
                         "session:data",
                         pty::SessionDataEvent {
                             id: id.clone(),
-                            data: "\r\n[SeMa] 续聊失败，已打开新会话。\r\n".into(),
+                            data: "\r\n[sema] 续聊失败，已打开新会话。\r\n".into(),
                         },
                     );
                     pty::clear_replacing_later(state.pty.clone(), id.clone());

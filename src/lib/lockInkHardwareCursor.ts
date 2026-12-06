@@ -1,7 +1,7 @@
 /**
  * Keep xterm hardware cursor as invisible bar for Ink AI CLIs.
  *
- * Ink draws the real caret as an inverse-video cell. SeMa hides the hardware
+ * Ink draws the real caret as an inverse-video cell. sema hides the hardware
  * cursor with `cursorStyle: "bar"` + bg-matched cursor color. CLIs can still
  * emit DECSCUSR (`CSI Ps SP q`) and flip style to `block`; DomRenderer then
  * paints `background-color: cursor !important` and erases the Ink caret —

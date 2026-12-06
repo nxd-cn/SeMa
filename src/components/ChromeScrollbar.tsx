@@ -27,7 +27,7 @@ type Props = {
 };
 
 /**
- * Custom scrollbar matching SeMa chrome colors.
+ * Custom scrollbar matching sema chrome colors.
  * Needed because macOS WKWebView ignores ::-webkit-scrollbar.
  * Shared by term-columns (x) and sidebar tabs (y).
  */

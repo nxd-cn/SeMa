@@ -107,7 +107,7 @@ pub struct FetchedCatalog {
 pub fn fetch_and_prepare(highest_version: u64) -> Result<FetchedCatalog, String> {
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(5))
-        .user_agent(format!("SeMa/{}", env!("CARGO_PKG_VERSION")))
+        .user_agent(format!("sema/{}", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| e.to_string())?;
 
@@ -145,7 +145,7 @@ pub fn fetch_and_prepare(highest_version: u64) -> Result<FetchedCatalog, String>
             .map_err(|e| e.to_string())?;
         if app < min {
             return Err(format!(
-                "catalog requires SeMa {min} or newer (current {app})"
+                "catalog requires sema {min} or newer (current {app})"
             ));
         }
     }

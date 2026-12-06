@@ -93,7 +93,7 @@ export default function SidebarUpdateFooter({ updater }: Props) {
   return (
     <div className="sidebar-update-footer" aria-label="应用版本与更新">
       <div className="sidebar-update-meta">
-        <span className="sidebar-update-version" title={`SeMa ${versionLabel}`}>
+        <span className="sidebar-update-version" title={`sema ${versionLabel}`}>
           {versionLabel}
         </span>
         {statusText ? (

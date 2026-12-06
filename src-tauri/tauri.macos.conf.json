@@ -4,7 +4,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "SeMa",
+        "title": "sema",
         "width": 1100,
         "height": 700,
         "resizable": true,

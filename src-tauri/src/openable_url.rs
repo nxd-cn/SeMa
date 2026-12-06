@@ -1,4 +1,4 @@
-//! http(s) URLs SeMa can pass to pane webview / system browser.
+//! http(s) URLs sema can pass to pane webview / system browser.
 
 use tauri::Url;
 

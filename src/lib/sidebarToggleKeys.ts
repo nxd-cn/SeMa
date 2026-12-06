@@ -1,6 +1,6 @@
 /**
  * In-app accelerator for sidebar collapse/expand.
- * Only while SeMa's window is focused (not a global OS hotkey).
+ * Only while sema's window is focused (not a global OS hotkey).
  *
  * Mac: ⌘⇧B  Win: Ctrl+Shift+B
  * Avoids bare Ctrl+B (readline backward-char in the PTY on Windows).

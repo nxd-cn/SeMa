@@ -1,4 +1,4 @@
-//! Prefs JSON compatible with Electron SeMa.
+//! Prefs JSON compatible with Electron sema.
 
 use std::collections::HashMap;
 use std::fs;

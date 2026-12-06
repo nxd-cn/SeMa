@@ -1,4 +1,4 @@
-# SeMa
+# sema
 
 跨平台（**Windows / macOS**）桌面应用：在一个窗口里管理多个 AI CLI 会话。
 
@@ -47,17 +47,17 @@ npm run tauri:build
 
 从 GitHub Release 下载的 macOS 包目前**未签名 / 未公证**。系统可能提示「已损坏、无法打开」——这是 Gatekeeper 隔离，不是文件坏了。
 
-把 `SeMa.app` 拖进「应用程序」后，在终端执行：
+把 `sema.app` 拖进「应用程序」后，在终端执行：
 
 ```bash
-xattr -cr /Applications/SeMa.app    
+xattr -cr /Applications/sema.app    
 ```
 
-然后再打开 SeMa。正式对外分发需 Apple Developer 账号做签名 + 公证。
+然后再打开 sema。正式对外分发需 Apple Developer 账号做签名 + 公证。
 
 ### 自动更新
 
-安装后的 SeMa 会在启动时检查 GitHub Release 是否有新版本；有则在侧栏底部显示可点文字「更新」，点按后显示「更新中...」并下载安装重启（无需先卸载）。平时右侧为「检查」可手动复查，点按后显示「检查中...」；失败原因会直接显示在版本号下方。
+安装后的 sema 会在启动时检查 GitHub Release 是否有新版本；有则在侧栏底部显示可点文字「更新」，点按后显示「更新中...」并下载安装重启（无需先卸载）。平时右侧为「检查」可手动复查，点按后显示「检查中...」；失败原因会直接显示在版本号下方。
 
 发布流水线需要仓库 Secrets（本地私钥在 `.tauri/sema.key`，勿提交）：
 
@@ -82,7 +82,7 @@ xattr -cr /Applications/SeMa.app
 6. **重命名 tab**：双击侧栏 tab 可改显示名；清空恢复为文件夹名。  
 7. **Terminal**：CLI 列表始终有 **Terminal**（界面不显示 shell 名）。实际启动：Windows 为 `cmd`（`%COMSPEC%`），macOS 为 `$SHELL`（回退 zsh/bash）。不可续聊、无 ↻。
 
-### 快捷键（仅 SeMa 窗口在前台时生效）
+### 快捷键（仅 sema 窗口在前台时生效）
 
 | 操作 | macOS | Windows |
 |------|--------|---------|
@@ -108,8 +108,8 @@ xattr -cr /Applications/SeMa.app
 
 | 用途 | Windows | macOS |
 |------|---------|--------|
-| SeMa 配置与缓存 | `%APPDATA%\com.sema.app\` | `~/Library/Application Support/com.sema.app/` |
-| 各 CLI 会话内容 | 由对应 CLI 自行存储（SeMa 不存 transcript） | 同左 |
+| sema 配置与缓存 | `%APPDATA%\com.sema.app\` | `~/Library/Application Support/com.sema.app/` |
+| 各 CLI 会话内容 | 由对应 CLI 自行存储（sema 不存 transcript） | 同左 |
 
 ## 架构概览
 

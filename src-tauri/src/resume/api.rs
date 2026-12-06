@@ -82,7 +82,7 @@ pub fn pick_newest_unbound(entries: &[SessionEntry], used_ids: &HashSet<String>)
     None
 }
 
-/// After `/clear` / `/new`, CLIs often create a newer on-disk session while SeMa
+/// After `/clear` / `/new`, CLIs often create a newer on-disk session while sema
 /// still holds the pre-clear `cliSessionId`. If the newest id not in `exclude_ids`
 /// differs from `current_id`, return it so the pane can follow the rotation.
 ///

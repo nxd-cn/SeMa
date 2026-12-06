@@ -1,6 +1,6 @@
 /**
  * In-app accelerator for "新建会话".
- * Only delivered while SeMa's window is focused (not a global OS hotkey).
+ * Only delivered while sema's window is focused (not a global OS hotkey).
  *
  * Mac: ⌘⇧N  Win: Ctrl+Shift+N
  * Avoids bare Ctrl+N (readline next-history in the PTY on Windows).
