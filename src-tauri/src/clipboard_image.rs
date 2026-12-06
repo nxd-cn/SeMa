@@ -30,11 +30,28 @@ const IMG_ATTRS: &[&str] = &["src", "data-src"];
 /// Last prune time (epoch seconds); the cache scan runs at most hourly.
 static LAST_PRUNE_EPOCH_SECS: AtomicU64 = AtomicU64::new(0);
 
+/// Serialize all clipboard reads/writes from this module. Windows allows only
+/// one thread to have the clipboard open, and two overlapping Ctrl+V attempts
+/// could otherwise open/empty it under each other (observed as
+/// `SetClipboardData failed: ERROR_CLIPBOARD_NOT_OPEN`), leaving it empty.
+/// Windows-only: macOS clipboard reads have no such race and keep the old path.
+#[cfg(windows)]
+static CLIPBOARD_OPS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(windows)]
+fn lock_clipboard_ops() -> std::sync::MutexGuard<'static, ()> {
+    CLIPBOARD_OPS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 const IMAGE_EXTS: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "heic", "avif",
 ];
 
 pub fn read_clipboard_image_ref(app: &AppHandle, allow_html: bool) -> Option<String> {
+    #[cfg(windows)]
+    let _ops = lock_clipboard_ops();
     let mut clipboard = match arboard::Clipboard::new() {
         Ok(c) => c,
         Err(e) => {
@@ -68,6 +85,483 @@ pub fn read_clipboard_image_ref(app: &AppHandle, allow_html: bool) -> Option<Str
         }
     }
     None
+}
+
+/// Make sure the clipboard holds an image in a layout a CLI-side reader accepts.
+///
+/// CLIs with `nativeImagePaste` read the clipboard themselves; some readers only
+/// understand `PNG` / `CF_DIBV5`. Screenshot tools commonly publish just
+/// `CF_DIB` / `CF_BITMAP` (WeChat, Snipaste, …), so the paste key silently does
+/// nothing. When we can decode such a bitmap we put it back as PNG + DIBV5,
+/// which every reader understands. A copied image *file* is loaded and put on
+/// the clipboard the same way, so the CLI attaches the image rather than a path.
+///
+/// Returns `true` when the clipboard holds an image the CLI can read.
+pub fn prepare_native_image_paste() -> bool {
+    #[cfg(windows)]
+    let _ops = lock_clipboard_ops();
+    let mut clipboard = match arboard::Clipboard::new() {
+        Ok(c) => c,
+        Err(e) => {
+            log::info!("clipboard prepare: clipboard unavailable: {e}");
+            return false;
+        }
+    };
+
+    match clipboard.get().image() {
+        Ok(image) => {
+            #[cfg(windows)]
+            {
+                // Also write DIBV5 so CLIs that only read that format work even
+                // when the source app published PNG only.
+                rewrite_clipboard_image(image);
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = image;
+            }
+            log::info!("clipboard prepare: image readable");
+            return true;
+        }
+        Err(arboard::Error::ContentNotAvailable) => {}
+        Err(e) => log::info!("clipboard prepare: image read failed: {e}"),
+    }
+
+    #[cfg(windows)]
+    {
+        // arboard can only read DIBV5; fall back to the raw DIB / HBITMAP that
+        // Windows exposes for CF_DIB-only clipboards.
+        if let Some(image) = read_bitmap_fallback() {
+            let ok = rewrite_clipboard_image(image);
+            log::info!("clipboard prepare: bitmap fallback rewritten={ok}");
+            return ok;
+        }
+    }
+
+    // Copied image *file* (Explorer / Finder): turn it into real image data so
+    // the CLI can attach it instead of receiving a path string it ignores.
+    // Chat apps often copy a temp file with a non-image extension, so sniff the
+    // bytes when no obvious image extension is present.
+    // Windows-only: macOS keeps its previous paste path untouched.
+    #[cfg(windows)]
+    if let Ok(files) = clipboard.get().file_list() {
+        log::info!("clipboard prepare: file list {files:?}");
+        let by_ext = files.iter().find(|p| is_image_file(p)).cloned();
+        let candidates: Vec<_> = match by_ext {
+            Some(path) => vec![path],
+            None => files.into_iter().take(4).collect(),
+        };
+        for path in candidates {
+            if let Some(image) = load_image_file(&path) {
+                log::info!("clipboard prepare: image file {}", path.display());
+                let ok = rewrite_clipboard_image(image);
+                log::info!("clipboard prepare: file rewritten={ok}");
+                return ok;
+            }
+        }
+    }
+
+    log::info!("clipboard prepare: no image");
+    false
+}
+
+/// Decode an image file copied in Explorer / Finder into clipboard image data.
+#[cfg(windows)]
+fn load_image_file(path: &Path) -> Option<arboard::ImageData<'static>> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_IMAGE_BYTES as u64 {
+        return None;
+    }
+    if let Some(image) = decode_image_file(path) {
+        return Some(image);
+    }
+    #[cfg(windows)]
+    {
+        // The `image` crate only has PNG/BMP here (adding JPEG pulls in new
+        // crates and breaks offline builds). System.Drawing handles JPG/GIF/etc.
+        if let Some(image) = convert_image_with_powershell(path) {
+            return Some(image);
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
+fn decode_image_file(path: &Path) -> Option<arboard::ImageData<'static>> {
+    // Guess by content, not only by extension: chat apps copy temp files such
+    // as `...\image.dat` / extensionless screenshots.
+    let reader = image::ImageReader::open(path).ok()?;
+    let image = reader.with_guessed_format().ok()?.decode().ok()?;
+    let (width, height) = (image.width(), image.height());
+    let rgba = image.into_rgba8().into_raw();
+    Some(arboard::ImageData {
+        width: width as usize,
+        height: height as usize,
+        bytes: rgba.into(),
+    })
+}
+
+/// Windows fallback for file formats `image` was not compiled with (JPEG/GIF):
+/// let System.Drawing convert to a temp PNG, then decode that with `image`.
+#[cfg(windows)]
+fn convert_image_with_powershell(path: &Path) -> Option<arboard::ImageData<'static>> {
+    use std::os::windows::process::CommandExt;
+
+    let tmp = std::env::temp_dir().join(format!("sema-clip-{}.png", uuid::Uuid::new_v4()));
+    let src = path.to_string_lossy().replace('\'', "''");
+    let dst = tmp.to_string_lossy().replace('\'', "''");
+    let script = format!(
+        "Add-Type -AssemblyName System.Drawing; \
+         $img=[System.Drawing.Image]::FromFile('{src}'); \
+         try {{ $img.Save('{dst}', [System.Drawing.Imaging.ImageFormat]::Png) }} \
+         finally {{ $img.Dispose() }}"
+    );
+    let status = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .creation_flags(crate::spawn::CREATE_NO_WINDOW)
+        .status()
+        .ok()?;
+    let result = if status.success() {
+        decode_image_file(&tmp)
+    } else {
+        log::info!("clipboard prepare: powershell image convert failed: {path:?}");
+        None
+    };
+    let _ = std::fs::remove_file(&tmp);
+    if result.is_some() {
+        log::info!("clipboard prepare: converted {path:?} via System.Drawing");
+    }
+    result
+}
+
+/// Convert a full BMP file (as produced by `clipboard-win`) into arboard's RGBA
+/// layout. Kept platform-neutral so it can be unit tested on any host.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn bmp_to_image_data(bmp: &[u8]) -> Option<arboard::ImageData<'static>> {
+    let decoder = image::codecs::bmp::BmpDecoder::new(Cursor::new(bmp)).ok()?;
+    decoder_to_image_data(decoder)
+}
+
+/// Convert a raw DIB payload (`BITMAPINFO[HEADER]` + pixels, as stored in
+/// `CF_DIB` / `CF_DIBV5`) into arboard's RGBA layout.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn dib_to_image_data(dib: &[u8]) -> Option<arboard::ImageData<'static>> {
+    let decoder = image::codecs::bmp::BmpDecoder::new_without_file_header(Cursor::new(dib)).ok()?;
+    decoder_to_image_data(decoder)
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn decoder_to_image_data<D: image::ImageDecoder>(
+    decoder: D,
+) -> Option<arboard::ImageData<'static>> {
+    use image::ImageDecoder;
+
+    let (width, height) = decoder.dimensions();
+    let mut rgba = image::DynamicImage::from_decoder(decoder)
+        .ok()?
+        .into_rgba8()
+        .into_raw();
+    // CF_BITMAP/CF_DIB carries no alpha channel. `GetDIBits` fills the unused
+    // byte with 0, which would make the re-encoded PNG fully transparent.
+    opaque_when_alpha_missing(&mut rgba);
+    Some(arboard::ImageData {
+        width: width as usize,
+        height: height as usize,
+        bytes: rgba.into(),
+    })
+}
+
+/// Minimal `BITMAPINFOHEADER` decoder for the formats screenshots use
+/// (BI_RGB 24/32 bpp), used when the `image` crate rejects a DIB.
+///
+/// `dib` starts at the DIB header (no `BITMAPFILEHEADER`). Handles both
+/// bottom-up (positive height) and top-down (negative height) rows.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn manual_dib_to_image_data(dib: &[u8]) -> Option<arboard::ImageData<'static>> {
+    if dib.len() < 40 {
+        return None;
+    }
+    let header_size = u32::from_le_bytes(dib[0..4].try_into().ok()?) as usize;
+    if header_size < 40 || dib.len() < header_size {
+        return None;
+    }
+    let width = i32::from_le_bytes(dib[4..8].try_into().ok()?);
+    let height = i32::from_le_bytes(dib[8..12].try_into().ok()?);
+    let planes = u16::from_le_bytes(dib[12..14].try_into().ok()?);
+    let bit_count = u16::from_le_bytes(dib[14..16].try_into().ok()?);
+    let compression = u32::from_le_bytes(dib[16..20].try_into().ok()?);
+    if planes != 1 || width <= 0 || height == 0 || height == i32::MIN {
+        return None;
+    }
+    // BI_RGB only: bitfields/JPEG/PNG encodings are left to the image crate.
+    if compression != 0 || (bit_count != 24 && bit_count != 32) {
+        return None;
+    }
+    let w = width as usize;
+    let h = height.unsigned_abs() as usize;
+    let bytes_per_px = (bit_count / 8) as usize;
+    let stride = ((w * bytes_per_px + 3) / 4) * 4;
+    let pixel_bytes = stride.checked_mul(h)?;
+    if dib.len() < header_size.checked_add(pixel_bytes)? {
+        return None;
+    }
+
+    let mut rgba = Vec::with_capacity(w.checked_mul(h)?.checked_mul(4)?);
+    for row in 0..h {
+        let src_row = if height > 0 { h - 1 - row } else { row };
+        let start = header_size + src_row * stride;
+        for x in 0..w {
+            let p = start + x * bytes_per_px;
+            let b = dib[p];
+            let g = dib[p + 1];
+            let r = dib[p + 2];
+            let a = if bytes_per_px == 4 { dib[p + 3] } else { 255 };
+            rgba.extend_from_slice(&[r, g, b, a]);
+        }
+    }
+    opaque_when_alpha_missing(&mut rgba);
+    Some(arboard::ImageData {
+        width: w,
+        height: h,
+        bytes: rgba.into(),
+    })
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn bmp_manual_to_image_data(bmp: &[u8]) -> Option<arboard::ImageData<'static>> {
+    if bmp.len() < 14 || !bmp.starts_with(b"BM") {
+        return None;
+    }
+    let offset = u32::from_le_bytes(bmp[10..14].try_into().ok()?) as usize;
+    if offset < 14 || offset > bmp.len() {
+        return None;
+    }
+    // The DIB header starts right after the 14-byte file header; 24/32 bpp
+    // BI_RGB has no palette, so the pixel offset in the DIB is just the header.
+    manual_dib_to_image_data(&bmp[14..])
+}
+
+fn opaque_when_alpha_missing(rgba: &mut [u8]) {
+    if rgba.len() < 4 || rgba.len() % 4 != 0 {
+        return;
+    }
+    if rgba.chunks_exact(4).all(|px| px[3] == 0) {
+        for px in rgba.chunks_exact_mut(4) {
+            px[3] = 255;
+        }
+    }
+}
+
+#[cfg(windows)]
+fn read_bitmap_fallback() -> Option<arboard::ImageData<'static>> {
+    let png_avail = clipboard_win::register_format("PNG")
+        .map(|f| clipboard_win::is_format_avail(f.into()))
+        .unwrap_or(false);
+    log::info!(
+        "clipboard prepare: formats dib={} dibv5={} hbitmap={} png={} hdrop={}",
+        clipboard_win::is_format_avail(clipboard_win::formats::CF_DIB),
+        clipboard_win::is_format_avail(clipboard_win::formats::CF_DIBV5),
+        clipboard_win::is_format_avail(clipboard_win::formats::CF_BITMAP),
+        png_avail,
+        clipboard_win::is_format_avail(clipboard_win::formats::CF_HDROP)
+    );
+    // arboard already tried PNG / DIBV5 through its own reader; raw decoding
+    // still helps when its header tweaks or format ordering fail. CF_DIB is the
+    // common screenshot format and the HBITMAP path covers CF_BITMAP-only
+    // sources.
+    read_raw_dib(clipboard_win::formats::CF_DIB)
+        .or_else(|| read_raw_dib(clipboard_win::formats::CF_DIBV5))
+        .or_else(read_png_fallback)
+        .or_else(read_hbitmap_fallback)
+}
+
+#[cfg(windows)]
+fn read_raw_dib(format: u32) -> Option<arboard::ImageData<'static>> {
+    let _clip = clipboard_win::Clipboard::new_attempts(10).ok()?;
+    if !clipboard_win::is_format_avail(format) {
+        return None;
+    }
+    let mut data = Vec::new();
+    clipboard_win::raw::get_vec(format, &mut data).ok()?;
+    let image = dib_to_image_data(&data).or_else(|| manual_dib_to_image_data(&data));
+    log::info!(
+        "clipboard prepare: dib format={format} bytes={} decoded={}",
+        data.len(),
+        image.is_some()
+    );
+    image
+}
+
+#[cfg(windows)]
+fn read_png_fallback() -> Option<arboard::ImageData<'static>> {
+    let _clip = clipboard_win::Clipboard::new_attempts(10).ok()?;
+    let format: u32 = clipboard_win::register_format("PNG")?.into();
+    if !clipboard_win::is_format_avail(format) {
+        return None;
+    }
+    let mut data = Vec::new();
+    clipboard_win::raw::get_vec(format, &mut data).ok()?;
+    let image = image::load_from_memory_with_format(&data, image::ImageFormat::Png).ok()?;
+    let (width, height) = (image.width(), image.height());
+    let rgba = image.into_rgba8().into_raw();
+    log::info!(
+        "clipboard prepare: png bytes={} size={}x{}",
+        data.len(),
+        width,
+        height
+    );
+    Some(arboard::ImageData {
+        width: width as usize,
+        height: height as usize,
+        bytes: rgba.into(),
+    })
+}
+
+#[cfg(windows)]
+fn read_hbitmap_fallback() -> Option<arboard::ImageData<'static>> {
+    match clipboard_win::get_clipboard(clipboard_win::formats::Bitmap) {
+        Ok(bmp) => {
+            let image = bmp_to_image_data(&bmp).or_else(|| bmp_manual_to_image_data(&bmp));
+            log::info!(
+                "clipboard prepare: hbitmap bytes={} decoded={}",
+                bmp.len(),
+                image.is_some()
+            );
+            image
+        }
+        Err(e) => {
+            log::info!("clipboard prepare: hbitmap read failed: {e}");
+            None
+        }
+    }
+}
+
+/// Write an image as PNG + CF_DIB + CF_DIBV5 onto the Windows clipboard.
+///
+/// Done with `clipboard-win` directly (one open guard for all formats) instead
+/// of arboard's `set().image()`: two overlapping paste attempts could otherwise
+/// empty the clipboard and then fail with `ERROR_CLIPBOARD_NOT_OPEN`, leaving
+/// nothing for the CLI to read.
+#[cfg(windows)]
+fn rewrite_clipboard_image(image: arboard::ImageData<'static>) -> bool {
+    match write_clipboard_image(&image) {
+        Ok(()) => true,
+        Err(e) => {
+            log::info!("clipboard prepare: rewrite failed: {e}");
+            false
+        }
+    }
+}
+
+#[cfg(windows)]
+fn write_clipboard_image(image: &arboard::ImageData<'_>) -> Result<(), String> {
+    let png = encode_png(image)?;
+    let dib = encode_dib(image, false)?;
+    let dibv5 = encode_dib(image, true)?;
+
+    let _clipboard = clipboard_win::Clipboard::new_attempts(10)
+        .map_err(|e| format!("open clipboard: {e}"))?;
+    clipboard_win::raw::empty().map_err(|e| format!("empty clipboard: {e}"))?;
+    let png_format: u32 = clipboard_win::register_format("PNG")
+        .ok_or_else(|| "register PNG format".to_string())?
+        .into();
+    clipboard_win::raw::set_without_clear(png_format, &png)
+        .map_err(|e| format!("set PNG: {e}"))?;
+    clipboard_win::raw::set_without_clear(clipboard_win::formats::CF_DIB, &dib)
+        .map_err(|e| format!("set CF_DIB: {e}"))?;
+    clipboard_win::raw::set_without_clear(clipboard_win::formats::CF_DIBV5, &dibv5)
+        .map_err(|e| format!("set CF_DIBV5: {e}"))?;
+    log::info!(
+        "clipboard prepare: rewrite ok (png+dib+dibv5) {}x{}",
+        image.width,
+        image.height
+    );
+    Ok(())
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn encode_png(image: &arboard::ImageData<'_>) -> Result<Vec<u8>, String> {
+    let width = u32::try_from(image.width).map_err(|_| "图片尺寸无效".to_string())?;
+    let height = u32::try_from(image.height).map_err(|_| "图片尺寸无效".to_string())?;
+    let mut png = Vec::new();
+    image::write_buffer_with_format(
+        &mut Cursor::new(&mut png),
+        &image.bytes,
+        width,
+        height,
+        image::ExtendedColorType::Rgba8,
+        image::ImageFormat::Png,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(png)
+}
+
+/// Encode RGBA pixels as `BITMAPINFOHEADER` (`v5 = false`) or
+/// `BITMAPV5HEADER` (`v5 = true`) + bottom-up BGRA. Positive height means a
+/// bottom-up DIB, which is what every CLI-side reader expects for screenshots.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn encode_dib(image: &arboard::ImageData<'_>, v5: bool) -> Result<Vec<u8>, String> {
+    let width = u32::try_from(image.width).map_err(|_| "图片尺寸无效".to_string())?;
+    let height = u32::try_from(image.height).map_err(|_| "图片尺寸无效".to_string())?;
+    if width == 0 || height == 0 {
+        return Err("图片尺寸无效".into());
+    }
+    let pixel_len = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|n| n.checked_mul(4))
+        .ok_or_else(|| "图片尺寸无效".to_string())?;
+    if image.bytes.len() != pixel_len {
+        return Err("图片数据不完整".into());
+    }
+    let header_len = if v5 { 124usize } else { 40usize };
+    let compression = if v5 { 3u32 } else { 0u32 }; // BI_BITFIELDS / BI_RGB
+
+    let mut out = Vec::with_capacity(header_len + pixel_len);
+    out.extend_from_slice(&(header_len as u32).to_le_bytes());
+    out.extend_from_slice(&(width as i32).to_le_bytes());
+    out.extend_from_slice(&(height as i32).to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&32u16.to_le_bytes());
+    out.extend_from_slice(&compression.to_le_bytes());
+    out.extend_from_slice(&(pixel_len as u32).to_le_bytes());
+    out.extend_from_slice(&0i32.to_le_bytes()); // biXPelsPerMeter
+    out.extend_from_slice(&0i32.to_le_bytes()); // biYPelsPerMeter
+    out.extend_from_slice(&0u32.to_le_bytes()); // biClrUsed
+    out.extend_from_slice(&0u32.to_le_bytes()); // biClrImportant
+    if v5 {
+        // BITMAPV5HEADER tail.
+        out.extend_from_slice(&0x00ff_0000u32.to_le_bytes()); // red mask
+        out.extend_from_slice(&0x0000_ff00u32.to_le_bytes()); // green mask
+        out.extend_from_slice(&0x0000_00ffu32.to_le_bytes()); // blue mask
+        out.extend_from_slice(&0xff00_0000u32.to_le_bytes()); // alpha mask
+        out.extend_from_slice(&0x7352_4742u32.to_le_bytes()); // LCS_sRGB
+        out.extend_from_slice(&[0u8; 36]); // CIEXYZTRIPLE endpoints
+        out.extend_from_slice(&0u32.to_le_bytes()); // gamma red
+        out.extend_from_slice(&0u32.to_le_bytes()); // gamma green
+        out.extend_from_slice(&0u32.to_le_bytes()); // gamma blue
+        out.extend_from_slice(&2u32.to_le_bytes()); // LCS_GM_IMAGES
+        out.extend_from_slice(&0u32.to_le_bytes()); // profile data
+        out.extend_from_slice(&0u32.to_le_bytes()); // profile size
+        out.extend_from_slice(&0u32.to_le_bytes()); // reserved
+    }
+    debug_assert_eq!(out.len(), header_len);
+
+    let w = width as usize;
+    let h = height as usize;
+    for row in 0..h {
+        let src_row = h - 1 - row;
+        for x in 0..w {
+            let src = (src_row * w + x) * 4;
+            let (r, g, b, a) = (
+                image.bytes[src],
+                image.bytes[src + 1],
+                image.bytes[src + 2],
+                image.bytes[src + 3],
+            );
+            out.extend_from_slice(&[b, g, r, a]);
+        }
+    }
+    Ok(out)
 }
 
 /// `Err` means the clipboard itself could not be read (retryable); `Ok(None)`
@@ -120,8 +614,44 @@ fn read_image_ref(
                 return Ok(None);
             }
         },
-        Err(arboard::Error::ContentNotAvailable) => Ok(None),
-        Err(e) => Err(e),
+        Err(arboard::Error::ContentNotAvailable) => {
+            if let Some(path) = save_bitmap_fallback(app) {
+                return Ok(Some(path));
+            }
+            Ok(None)
+        }
+        Err(e) => {
+            // DIBV5 can also be present but undecodable; the HBITMAP fallback
+            // still works for those clipboards.
+            if let Some(path) = save_bitmap_fallback(app) {
+                return Ok(Some(path));
+            }
+            Err(e)
+        }
+    }
+}
+
+/// Windows-only: save the CF_BITMAP copy of a clipboard image as a temp PNG.
+/// Returns `None` on every other platform / when the clipboard has no bitmap.
+fn save_bitmap_fallback(app: &AppHandle) -> Option<String> {
+    #[cfg(windows)]
+    {
+        let image = read_bitmap_fallback()?;
+        match save_rgba_png(app, &image) {
+            Ok(path) => {
+                log::info!("clipboard image ref: bitmap fallback -> temp png");
+                Some(quote_if_needed(&path))
+            }
+            Err(e) => {
+                log::info!("clipboard image ref: bitmap fallback save failed: {e}");
+                None
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        None
     }
 }
 
@@ -500,6 +1030,101 @@ mod tests {
         assert!(is_image_file(Path::new("C:\\x\\b.jpeg")));
         assert!(!is_image_file(Path::new("/tmp/notes.txt")));
         assert!(!is_image_file(Path::new("/tmp/README")));
+    }
+
+    #[test]
+    fn missing_alpha_is_forced_opaque() {
+        let mut rgba = vec![10, 20, 30, 0, 40, 50, 60, 0];
+        super::opaque_when_alpha_missing(&mut rgba);
+        assert_eq!(rgba, vec![10, 20, 30, 255, 40, 50, 60, 255]);
+
+        // Real alpha data must survive untouched.
+        let mut with_alpha = vec![10, 20, 30, 0, 40, 50, 60, 128];
+        super::opaque_when_alpha_missing(&mut with_alpha);
+        assert_eq!(with_alpha, vec![10, 20, 30, 0, 40, 50, 60, 128]);
+    }
+
+    #[test]
+    fn decodes_a_24_bit_bmp() {
+        // 1x1, 24bpp, BI_RGB: red pixel + row padding.
+        let mut bmp = Vec::new();
+        bmp.extend_from_slice(b"BM");
+        bmp.extend_from_slice(&58u32.to_le_bytes());
+        bmp.extend_from_slice(&0u32.to_le_bytes());
+        bmp.extend_from_slice(&54u32.to_le_bytes());
+        bmp.extend_from_slice(&40u32.to_le_bytes());
+        bmp.extend_from_slice(&1i32.to_le_bytes());
+        bmp.extend_from_slice(&1i32.to_le_bytes());
+        bmp.extend_from_slice(&1u16.to_le_bytes());
+        bmp.extend_from_slice(&24u16.to_le_bytes());
+        bmp.extend_from_slice(&0u32.to_le_bytes());
+        bmp.extend_from_slice(&4u32.to_le_bytes());
+        bmp.extend_from_slice(&0i32.to_le_bytes());
+        bmp.extend_from_slice(&0i32.to_le_bytes());
+        bmp.extend_from_slice(&0u32.to_le_bytes());
+        bmp.extend_from_slice(&0u32.to_le_bytes());
+        bmp.extend_from_slice(&[0, 0, 255, 0]);
+
+        let image = super::bmp_to_image_data(&bmp).expect("decode bmp");
+        assert_eq!((image.width, image.height), (1, 1));
+        assert_eq!(image.bytes.as_ref(), &[255u8, 0, 0, 255][..]);
+    }
+
+    fn one_pixel_dib(bit_count: u16, height: i32, pixel: [u8; 4]) -> Vec<u8> {
+        let mut dib = Vec::new();
+        dib.extend_from_slice(&40u32.to_le_bytes());
+        dib.extend_from_slice(&1i32.to_le_bytes());
+        dib.extend_from_slice(&height.to_le_bytes());
+        dib.extend_from_slice(&1u16.to_le_bytes());
+        dib.extend_from_slice(&bit_count.to_le_bytes());
+        dib.extend_from_slice(&0u32.to_le_bytes());
+        dib.extend_from_slice(&4u32.to_le_bytes());
+        dib.extend_from_slice(&0i32.to_le_bytes());
+        dib.extend_from_slice(&0i32.to_le_bytes());
+        dib.extend_from_slice(&0u32.to_le_bytes());
+        dib.extend_from_slice(&0u32.to_le_bytes());
+        let bytes_per_px = (bit_count / 8) as usize;
+        let stride = ((bytes_per_px + 3) / 4) * 4;
+        dib.extend_from_slice(&pixel[..bytes_per_px]);
+        dib.resize(dib.len() + (stride - bytes_per_px), 0);
+        dib
+    }
+
+    #[test]
+    fn manual_dib_decode_handles_bottom_up_and_alpha() {
+        let image = super::manual_dib_to_image_data(&one_pixel_dib(24, 1, [0, 0, 255, 0]))
+            .expect("24-bit dib");
+        assert_eq!(image.bytes.as_ref(), &[255u8, 0, 0, 255][..]);
+
+        // 32bpp BI_RGB screenshots have alpha = 0; force opaque instead of a
+        // fully transparent PNG.
+        let image = super::manual_dib_to_image_data(&one_pixel_dib(32, 1, [0, 0, 255, 0]))
+            .expect("32-bit dib");
+        assert_eq!(image.bytes.as_ref(), &[255u8, 0, 0, 255][..]);
+
+        // Negative height = top-down DIB.
+        let image = super::manual_dib_to_image_data(&one_pixel_dib(24, -1, [0, 0, 255, 0]))
+            .expect("top-down dib");
+        assert_eq!(image.bytes.as_ref(), &[255u8, 0, 0, 255][..]);
+    }
+
+    #[test]
+    fn encoded_dib_is_bgra_bottom_up() {
+        let image = arboard::ImageData {
+            width: 1,
+            height: 1,
+            bytes: vec![255u8, 0, 0, 255].into(),
+        };
+        let dib = super::encode_dib(&image, false).expect("dib");
+        assert_eq!(dib.len(), 40 + 4);
+        assert_eq!(u32::from_le_bytes(dib[0..4].try_into().unwrap()), 40);
+        assert_eq!(&dib[40..], &[0u8, 0, 255, 255][..]); // BGRA red
+
+        let dibv5 = super::encode_dib(&image, true).expect("dibv5");
+        assert_eq!(dibv5.len(), 124 + 4);
+        assert_eq!(u32::from_le_bytes(dibv5[0..4].try_into().unwrap()), 124);
+        assert_eq!(u32::from_le_bytes(dibv5[16..20].try_into().unwrap()), 3);
+        assert_eq!(&dibv5[124..], &[0u8, 0, 255, 255][..]);
     }
 
     #[test]

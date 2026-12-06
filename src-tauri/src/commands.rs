@@ -254,14 +254,10 @@ pub async fn session_create(
         .map(|e| e.id)
         .collect();
 
-    let mut launch_extra: Vec<String> = Vec::new();
-    let mut assigned: Option<String> = None;
-    if cli_id == "pi" {
-        let sid = uuid::Uuid::new_v4().to_string();
-        launch_extra = vec!["--session-id".into(), sid.clone()];
-        assigned = Some(sid);
-    }
-
+    // NOTE: do not pass `--session-id` to Pi. Current Pi treats unknown flags
+    // as fatal ("Unknown option: --session-id" → exit 1), so the pane closed
+    // immediately. Pi creates its own session id on disk; sema discovers and
+    // binds it after the first submit (`session_discover_cli_session`).
     spawn_tool_session(
         &app,
         &state,
@@ -273,18 +269,18 @@ pub async fn session_create(
         pty::SPAWN_ROWS,
         &catalog,
         ShellKind::parse(&prefs.default_shell),
-        &launch_extra,
+        &[],
     )?;
 
     *prefs.cli_counts.entry(cli_id.clone()).or_insert(0) += 1;
     save_prefs(&app, &prefs)?;
 
-    let resume_ok = adapter::can_resume(&catalog, &cli_id, &cwd, None) && assigned.is_none();
+    let resume_ok = adapter::can_resume(&catalog, &cli_id, &cwd, None);
     Ok(CreateResult {
         id,
         label,
         can_resume: resume_ok,
-        cli_session_id: assigned,
+        cli_session_id: None,
         known_before,
     })
 }
@@ -311,6 +307,14 @@ fn spawn_tool_session(
 ) -> Result<(), String> {
     let args = adapter::launch_args_for(catalog, cli_id, extra_args);
     let target = build_tool_target(tool, shell, &args);
+    #[cfg(windows)]
+    {
+        log::info!(
+            "session_create {id}: cli={cli_id} file={} args={:?} cwd={cwd}",
+            target.file,
+            target.args
+        );
+    }
     pty::spawn_session(
         app.clone(),
         state.pty.clone(),
@@ -634,6 +638,19 @@ pub async fn clipboard_image_ref(
     .await
     .ok()
     .flatten()
+}
+
+/// Make a native-image-paste CLI able to read the current clipboard image.
+///
+/// Those CLIs read the clipboard themselves, so the app only forwards the paste
+/// key. On Windows some screenshot tools publish CF_DIB / CF_BITMAP only and the
+/// CLI-side reader cannot decode it; rewriting the data as PNG + DIBV5 fixes the
+/// silent no-op. Returns whether the clipboard currently holds a readable image.
+#[tauri::command]
+pub async fn clipboard_prepare_image_paste() -> bool {
+    tokio::task::spawn_blocking(crate::clipboard_image::prepare_native_image_paste)
+        .await
+        .unwrap_or(false)
 }
 
 /// Read-only current git branch for pane footer.

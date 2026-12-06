@@ -122,8 +122,9 @@ type Capabilities = {
   /**
    * The CLI handles "paste image" itself: it binds the key, reads the system
    * clipboard, saves a temp file and inserts that path (`pi` does exactly
-   * this). When true the app must let the keystroke reach the PTY — a path we
-   * synthesize is never seen by them.
+   * this). When true the app must forward the paste key — a path we synthesize
+   * is never seen by them. On Windows the app also normalizes CF_DIB-only
+   * clipboards to PNG + DIBV5 before forwarding Ctrl+V.
    */
   nativeImagePaste: boolean;
   /**
@@ -361,6 +362,14 @@ export const tui = {
     invoke<string | null>("clipboard_image_ref", {
       allowHtml: opts?.allowHtml ?? true,
     }),
+  /**
+   * Native-image-paste CLIs read the clipboard themselves, but Windows
+   * screenshot tools often publish only CF_DIB / CF_BITMAP. This normalizes
+   * such clipboards to PNG + DIBV5 so the CLI's reader can decode them, and
+   * reports whether the clipboard currently holds a readable image.
+   */
+  clipboardPrepareImagePaste: (): Promise<boolean> =>
+    invoke<boolean>("clipboard_prepare_image_paste").catch(() => false),
   clipboardAction: (
     ev: KeyboardEvent,
     hasSelection: boolean,

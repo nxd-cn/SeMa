@@ -75,6 +75,8 @@ cd src-tauri && cargo test
 - **分栏 fit 滚动**：点右上角 CLI 挤窄已有栏时，layout 可能把 `.xterm-viewport` 的 `scrollTop` 短暂置 0，xterm 会当成用户上滚并把 ydisp 拉到历史顶。`fitPane` 前后用 `termScroll` 快照/恢复；`ResizeObserver` 仅当本栏 textarea 已聚焦才 `focus`（避免抢新栏焦点）。**尺寸只有一条路径**：`fit.fit()` 后仅在 `term.cols/rows` 变化时把**同一组值**推给 PTY（`xterm` 与 PTY 必须同宽；否则 Ink 输入框每帧漂一行）；不再叠加自定义 `propose/clamp` 二次 `resize`。终端初始网格 **120×40** 与 `session_create` spawn 对齐；隐藏分栏也 fit。输出写队列未排空时 resize 短暂延迟（上限 500ms），避免在 TUI 重绘中途 reflow
 - **Spawn**：Windows 无扩展名 shim 时走 `cmd.exe /c`；Unix 直接 `tool.path` + args
 - **OpenCode 数据目录**：两边都先查 `~/.local/share/opencode`；Mac 另试 Application Support；Windows 另试 `%APPDATA%\opencode`
+- **Pi 启动参数**：新会话**不要**传 `--session-id`（Pi 0.73+ 把未知参数当致命错误，进程立刻退出 → 栏位打开即关）。Pi 自己生成会话 id；sema 在用户首次提交后通过 `session_discover_cli_session` 绑定。续聊仍用 catalog 的 `--session {id}`。
+- **Windows Claude Code 安装**：npm 全局安装必须带 optional 依赖（`@anthropic-ai/claude-code-win32-x64`）。缺失时 `bin/claude.exe` 只是占位 stub，调用会打印提示并立即退出（表现为栏位打开即关）。重装：`npm i -g @anthropic-ai/claude-code --include=optional`，并确认 `npm config get omit` 不含 `optional`。Claude Code 的 Bash 工具还需要 Git for Windows。
 - **OpenCode 续聊 argv**：优先 `--session <id>`；查不到 id 时 Windows 回退 `--continue`，macOS 空 argv
 - **Kimi 续聊 argv**：优先 `--session <id>`；查不到 id 时 Windows 与 macOS 均回退 `--continue`
 - **Kimi 启动授信**：`trust_args` 注入 `--yolo`（自动批准工具调用；Win + Mac 相同；与 `--auto` 互斥，勿同时加）
@@ -100,7 +102,8 @@ cd src-tauri && cargo test
 - `session_create` → `{ id, label, canResume }`（默认新开会话，不自动续聊）
 - `session_respawn`（↻；失败则回退新会话）
 - `session_kill` / `session_write` / `session_resize` / `session_discover_cli_session`
-- `clipboard_image_ref` → 剪贴板无文本但有图片时返回可粘贴地址（文件路径 / 网页图片 URL / 临时 PNG 路径）；Win + Mac 共用的 arboard 实现
+- `clipboard_image_ref` → 剪贴板无文本但有图片时返回可粘贴地址（文件路径 / 网页图片 URL / 临时 PNG 路径）；Win + Mac 共用的 arboard 实现。**Windows 额外依次用 `CF_DIB` / `CF_DIBV5` / `PNG` / `CF_BITMAP` 兜底**（微信 / Snipaste 截图常只有 DIB；`image` crate 再失败时用内置 BI_RGB 24/32 解码器）
+- `clipboard_prepare_image_paste` → `nativeImagePaste` CLI 专用：Windows 上把只有 `CF_DIB`/`CF_DIBV5`/`CF_BITMAP` 的图片（含 `CF_HDROP` 图片文件，JPG 经 System.Drawing 转码）解码后重写为 **PNG + `CF_DIB` + `CF_DIBV5`**，返回剪贴板当前是否有可读图片；前端随后才转发 `Ctrl+V`（`\x16`）。写入用 `clipboard-win` 在同一打开句柄内完成，并用全局互斥锁串行化，避免并发 Ctrl+V 把剪贴板清空后 `SetClipboardData` 报 `ERROR_CLIPBOARD_NOT_OPEN`（Windows-only）
 - `git_branch` → 分支名或 `~`（永不抛错）
 - `frontend_log` → 前端诊断写入 Rust 日志文件（发布包无 WebView console，`console.error` 必须走这里才留得下）
 - `session_artifacts` / `session_artifacts_seq` → 按 `cliSessionId` 抽文档/链接（可选 `sinceSeq`）
@@ -130,11 +133,11 @@ cd src-tauri && cargo test
 10. **侧栏 tab**：默认第一栏文件夹名；双击可改并写入 `layout.groups[].customTitle`；清空恢复默认。**拖动排序**（pointer 拖拽，非 HTML5 DnD）：拖到某 tab 上/下边缘（约各 25%）插入并重排，顺序随 `layout.groups` 持久化、下次启动恢复；**拖到标签中部**合并分栏。拖拽时禁用文字选中与 `:hover` 高亮（`#tabs.is-dragging`；仅保留合并目标 `drop-target` 与插入线 `drop-insert-before`）；被拖 tab 文字透明、由 ghost 显示标签名。右键或 Delete 关闭组。栏顶 chrome 导航条：`{tool.label} · {cwd}`（点两侧有空格）；**× 左侧**固定 **打开当前目录**（文件夹图标，`title`「打开当前目录」）→ `open_path(cwd)`（Mac Finder / Win Explorer）。逻辑见 `src/lib/reorderGroups.ts`、`src/components/Sidebar.tsx`。
 11. **会话产物条**：**Terminal 无产物图标**。绑定 `cliSessionId` 且非「待续聊」后，栏顶 **`.pane-actions`**（打开当前目录 / `×` 左侧）显示 **文件图标 + 文档数**、**地球图标 + 链接数**（UI **无「产物」**、无 chrome 下折叠条）。点击图标 → **Portal 悬浮下拉**（锚在图标下方、右对齐；`Esc`/点外关闭）。左键条目 → **栏内分屏**（左 xterm | 右内容，可拖分隔条）：`.md`/`.markdown` 默认**预览**、工具栏**单图标**切换编辑/预览；`.html`/`.htm` 与 `http(s)` 链接用 Tauri **子 WebView**；其余白名单文档为文本编辑器；**保存** Mac `⌘S` / Win `Ctrl+S`。行右侧 **打开**：链接 → 系统浏览器；文档 → 打开所在文件夹（Finder / Explorer）。右键条目 **Open** → 系统浏览器。按 `cliSessionId` 只读各 CLI 会话存储；**布局恢复 / 待 ↻ 时不展示**，须点 ↻ 或开聊后才有；↻ 续聊展示**全量历史**；新会话仅展示绑定后的新条目。不可栏内打开的 `http(s)` 在收集阶段过滤。**子 WebView 叠在主窗口 HTML 之上**：链接预览已开时，产物下拉打开须 **`pane_webview_set_visible(false)`**，右栏显示 URL/文件名占位，关菜单后恢复页面（Win+Mac 同逻辑）。**× 仅关右栏**；切组 hide WebView；`/clear`/`/new`/`/reset` 清空并关右栏；预览态仅内存。见 `docs/superpowers/specs/2026-08-16-in-pane-artifact-preview-design.md`。
 12. **Terminal**：CLI 选择器与栏顶 chrome 均显示 **Terminal**（无括号后缀）。后台 Win 启 `COMSPEC`/`cmd.exe`，Mac 启 `$SHELL`（回退 zsh/bash）。不可续聊、不 discover 会话 id、不显示 ↻。
-13. **粘贴图片**：粘贴时**文本优先**；剪贴板没有文本但有图片时，按「复制的图片文件路径（取第一张）→ 网页图片 URL（HTML `<img src>` / `data-src`，实体解码后仅取 `http(s)`）→ 位图存临时 PNG」取地址粘贴（`clipboard_image_ref`，Win/Mac 相同、CLI 无关）。临时图放 app cache `pasted-images/`，保留 7 天；含空格的路径自动加双引号。**不要**把多张图用空格/换行拼接粘贴（CLI 会当成多条参数）。
-    - **必须走 `term.paste()`**：它做两件裸写不会做的事——`\n`→`\r` 归一化，以及 CLI 开启 DECSET 2004（bracketed paste）时用 `ESC[200~ … ESC[201~` 包裹。**缺包裹时 TUI 会把粘贴当成连绵击键**：Claude/Codex 折成「已粘贴」块，Pi 不把图片路径当文件引用。文本与图片地址都走这条路。`term.paste()` 最终触发 `onData`，所以 IME 去重 / `/clear` 检测 / 活跃脉冲仍然生效。
+13. **粘贴图片**：按「复制的图片文件路径 / 位图（优先级最高）→ 文本 → 网页图片 URL（HTML `<img src>` / `data-src`，实体解码后仅取 `http(s)`）」取地址粘贴（`clipboard_image_ref`，Win/Mac 相同、CLI 无关）。这样从网页复制图片不会被同附的 URL 文本抢先；复制文章（只有文本 + HTML）仍粘贴文本。临时图放 app cache `pasted-images/`，保留 7 天；含空格的路径自动加双引号。**不要**把多张图用空格/换行拼接粘贴（CLI 会当成多条参数）。
+    - **必须走 `term.paste()`**：它做两件裸写不会做的事——`\n`→`\r` 归一化，以及 CLI 开启 DECSET 2004（bracketed paste）时用 `ESC[200~ … ESC[201~` 包裹。**缺包裹时 TUI 会把粘贴当成连绵击键**：Claude/Codex 折成「已粘贴」块，Pi 不把图片路径当文件引用。文本与图片地址都走这条路（Windows 栏内右键菜单粘贴也一样；macOS 右键粘贴保持原逻辑）。`term.paste()` 最终触发 `onData`，所以 IME 去重 / `/clear` 检测 / 活跃脉冲仍然生效。
     - **按 CLI 分两种粘贴模式**（catalog `capabilities` 声明，实测决定，勿靠推测）：
-      - `nativeImagePaste: true` → **不拦键**（`return true`），CLI 自己读剪贴板并插入自己的临时路径。已实测：**Claude / OpenCode**（显示 `[image #1]`）。其余 CLI 全部保持 `false`，走下方路径粘贴。
-      - `nativeImagePaste: false` → app 拦键，先取文本；无文本则取图片地址 → `term.paste(地址)`。Terminal 永远走这条（shell 读不了剪贴板）。
+      - `nativeImagePaste: true` → **Windows only**：app 拦下粘贴键，先让 Rust 确保剪贴板图片是 CLI 能读的格式（把只有 `CF_DIB`/`CF_DIBV5`/`CF_BITMAP` 的截图（微信 / Snipaste）解码后重写为 PNG + `CF_DIBV5`；复制的图片**文件**（只有 `CF_HDROP`）也先转成图片数据），再把 `Ctrl+V`（`\x16`）转发给 CLI。**macOS 保持原行为不变**（不拦键、不改 pasteboard，由 xterm/WebKit 与 CLI 自己处理），避免影响 Mac 现有粘贴/Vim/IME 操作。其余 CLI 全部保持 `false`，走路径粘贴（Windows 侧 Rust 用 `CF_DIB`/`CF_BITMAP` 兜底解码）。
+      - `nativeImagePaste: false` → app 拦键，先取图片文件/位图（Windows 含 `CF_DIB`/`CF_BITMAP` 兜底）→ 无图再取文本 → 最后才取 HTML 图片 URL，统一 `term.paste(地址)`。Terminal 永远走这条（shell 读不了剪贴板）。
     - **`macCtrlVPaste: true`**：该 CLI 在 macOS 上把 **`ctrl+v`**（不是 `cmd+v`）作为粘贴键——**Pi** 就是这样（源码键位表：`windowsKeybindings ? ["alt+v","ctrl+v"] : "ctrl+v"`）。开启后该栏 `Ctrl+V` 也当粘贴，两个键都能用。**Terminal 不开**（Ctrl+V 在 shell 里是 `^V` literal-next）。
 
 ## 代码习惯

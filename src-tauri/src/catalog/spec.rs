@@ -166,10 +166,12 @@ pub struct Capabilities {
     /// The CLI binds its own "paste image from clipboard" key and reads the
     /// system clipboard itself (Pi, Claude, Cursor, OpenCode all do).
     ///
-    /// When true, the frontend must **let the paste keystroke through to the
-    /// PTY** instead of reading the clipboard and writing a path: these TUIs
+    /// When true, the frontend must **forward the paste key to the PTY**
+    /// instead of reading the clipboard and writing a path: these TUIs
     /// intercept the key, call their own clipboard reader, save a temp file and
-    /// insert that path. A path we synthesize is never seen by them.
+    /// insert that path. A path we synthesize is never seen by them. On Windows
+    /// the app normalizes CF_DIB / CF_BITMAP screenshots to PNG + DIBV5 first,
+    /// because several native readers cannot decode DIB-only clipboards.
     #[serde(default)]
     pub native_image_paste: bool,
     /// On macOS this CLI binds `ctrl+v` (not `cmd+v`) as its paste key.
