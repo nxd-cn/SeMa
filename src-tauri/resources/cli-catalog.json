@@ -27,8 +27,7 @@
         "resume": true,
         "resumeById": true,
         "sessionBinding": true,
-        "artifacts": true,
-        "nativeImagePaste": true
+        "artifacts": true
       }
     },
     {
@@ -82,8 +81,7 @@
         "resume": true,
         "resumeById": true,
         "sessionBinding": true,
-        "artifacts": true,
-        "nativeImagePaste": true
+        "artifacts": true
       }
     },
     {

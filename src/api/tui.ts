@@ -121,9 +121,10 @@ type Capabilities = {
   artifacts: boolean;
   /**
    * The CLI handles "paste image" itself: it binds the key, reads the system
-   * clipboard, saves a temp file and inserts that path (`pi` does exactly
-   * this). When true the app must let the keystroke reach the PTY — a path we
-   * synthesize is never seen by them.
+   * clipboard bitmap, saves a temp file and inserts that path. When true the
+   * app must let the keystroke reach the PTY — a path we synthesize is never
+   * seen by them. No bundled CLI enables this today; Claude / OpenCode paste
+   * by path by default (huge bitmaps stalled their TUI).
    */
   nativeImagePaste: boolean;
   /**

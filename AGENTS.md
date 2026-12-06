@@ -133,8 +133,8 @@ cd src-tauri && cargo test
 13. **粘贴图片**：粘贴时**文本优先**；剪贴板没有文本但有图片时，按「复制的图片文件路径（取第一张）→ 网页图片 URL（HTML `<img src>` / `data-src`，实体解码后仅取 `http(s)`）→ 位图存临时 PNG」取地址粘贴（`clipboard_image_ref`，Win/Mac 相同、CLI 无关）。临时图放 app cache `pasted-images/`，保留 7 天；含空格的路径自动加双引号。**不要**把多张图用空格/换行拼接粘贴（CLI 会当成多条参数）。
     - **必须走 `term.paste()`**：它做两件裸写不会做的事——`\n`→`\r` 归一化，以及 CLI 开启 DECSET 2004（bracketed paste）时用 `ESC[200~ … ESC[201~` 包裹。**缺包裹时 TUI 会把粘贴当成连绵击键**：Claude/Codex 折成「已粘贴」块，Pi 不把图片路径当文件引用。文本与图片地址都走这条路。`term.paste()` 最终触发 `onData`，所以 IME 去重 / `/clear` 检测 / 活跃脉冲仍然生效。
     - **按 CLI 分两种粘贴模式**（catalog `capabilities` 声明，实测决定，勿靠推测）：
-      - `nativeImagePaste: true` → **不拦键**（`return true`），CLI 自己读剪贴板并插入自己的临时路径。已实测：**Claude / OpenCode**（显示 `[image #1]`）。其余 CLI 全部保持 `false`，走下方路径粘贴。
-      - `nativeImagePaste: false` → app 拦键，先取文本；无文本则取图片地址 → `term.paste(地址)`。Terminal 永远走这条（shell 读不了剪贴板）。
+      - `nativeImagePaste: true` → **不拦键**（`return true`），CLI 自己读剪贴板位图并插入自己的临时路径。**当前没有内置 CLI 启用**——Claude / OpenCode 已改为默认路径粘贴（大位图会卡它们的 TUI，且 Finder 复制的文件引用它们读不到）。机制保留给将来真正需要原生位图粘贴的 CLI。
+      - `nativeImagePaste: false` → app 拦键，先取文本；无文本则取图片地址 → `term.paste(地址)`。Terminal、Claude、OpenCode 及所有未声明该能力的 CLI 都走这条（shell 读不了剪贴板）。
     - **`macCtrlVPaste: true`**：该 CLI 在 macOS 上把 **`ctrl+v`**（不是 `cmd+v`）作为粘贴键——**Pi** 就是这样（源码键位表：`windowsKeybindings ? ["alt+v","ctrl+v"] : "ctrl+v"`）。开启后该栏 `Ctrl+V` 也当粘贴，两个键都能用。**Terminal 不开**（Ctrl+V 在 shell 里是 `^V` literal-next）。
 
 ## 代码习惯

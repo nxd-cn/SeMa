@@ -164,12 +164,16 @@ pub struct Capabilities {
     #[serde(default)]
     pub artifacts: bool,
     /// The CLI binds its own "paste image from clipboard" key and reads the
-    /// system clipboard itself (Pi, Claude, Cursor, OpenCode all do).
+    /// system clipboard bitmap itself (save temp file → `[image #1]`).
     ///
     /// When true, the frontend must **let the paste keystroke through to the
     /// PTY** instead of reading the clipboard and writing a path: these TUIs
     /// intercept the key, call their own clipboard reader, save a temp file and
     /// insert that path. A path we synthesize is never seen by them.
+    ///
+    /// No bundled CLI sets this today: Claude / OpenCode were moved to the
+    /// default path-paste flow (a huge clipboard bitmap stalled their TUI).
+    /// The capability stays for a future CLI that genuinely needs it.
     #[serde(default)]
     pub native_image_paste: bool,
     /// On macOS this CLI binds `ctrl+v` (not `cmd+v`) as its paste key.
