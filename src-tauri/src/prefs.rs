@@ -29,7 +29,10 @@ pub struct Prefs {
     pub term_font_size: u32,
     #[serde(default = "default_shell")]
     pub default_shell: String,
-    #[serde(default = "default_true")]
+    /// Remote catalog updates are off by default: the signed remote fetch
+    /// needs a `CATALOG_SIGNING_KEY` secret + the `catalog` GitHub workflow,
+    /// which is no longer published. Bundled catalog is authoritative.
+    #[serde(default)]
     pub remote_catalog_enabled: bool,
     /// Legacy: user-defined CLI entries used to be configurable here. The
     /// picker no longer offers it (the bundled + remote catalog covers 19 CLIs,
@@ -42,10 +45,6 @@ pub struct Prefs {
 
 fn default_shell() -> String {
     "auto".into()
-}
-
-fn default_true() -> bool {
-    true
 }
 
 fn default_sidebar_width() -> u32 {
@@ -71,7 +70,7 @@ impl Default for Prefs {
             doc_font_size: 13,
             term_font_size: 11,
             default_shell: default_shell(),
-            remote_catalog_enabled: true,
+            remote_catalog_enabled: false,
             custom_tools: Vec::new(),
         }
     }

@@ -54,7 +54,7 @@ cd src-tauri && cargo test
 | Commands | `src-tauri/src/commands.rs` | session / prefs / cli / dialog / badge / `git_branch` |
 | PTY | `src-tauri/src/pty.rs` | portable-pty 会话表与事件推送（输出按 UTF-8 **跨读块保留半字符**再解码，禁止逐块 `from_utf8_lossy`，否则中文/框线会变成 `�`） |
 | Git | `src-tauri/src/git.rs` | 只读当前分支（失败恒为 `~`） |
-| Catalog | `src-tauri/src/catalog/` + `resources/cli-catalog.json` | 声明式 CLI 清单、能力、签名远程更新 |
+| Catalog | `src-tauri/src/catalog/` + `resources/cli-catalog.json` | 声明式 CLI 清单、能力。远程签名更新已**默认禁用**（`remoteCatalogEnabled` 默认 `false`，`.github/workflows/catalog.yml` 已删） |
 | Detect / Spawn | `cli_detect.rs` / `spawn.rs` | 探测、启动（授信参数在 catalog spec） |
 | Resume | `src-tauri/src/resume/` | 各 CLI 历史探测与续聊 argv |
 | Mac 顶栏原生 | `mac_traffic_lights.rs` + `tauri.macos.conf.json` | Overlay、钉红绿灯、绿钮沉浸缩放（非 Spaces） |
@@ -98,7 +98,7 @@ cd src-tauri && cargo test
 ### Commands / events（常用）
 
 - `cli_list` / `prefs_get` / `prefs_set` / `dialog_pick_folder`
-- `catalog_status` / `catalog_check_update` → 内置 + 远程签名 catalog 状态
+- `catalog_status` / `catalog_check_update` → 内置 catalog 状态（远程更新已默认禁用，`catalog_check_update` 在 disabled 时直接返回内置状态）
 - `session_create` → `{ id, label, canResume }`（默认新开会话，不自动续聊）
 - `session_respawn`（↻；失败则回退新会话）
 - `session_kill` / `session_write` / `session_resize` / `session_discover_cli_session`
@@ -117,7 +117,7 @@ cd src-tauri && cargo test
 
 - `sidebarWidth`、`sidebarCollapsed`
 - `layout` / 旧 `split`、`last`、`cliCounts`
-- `defaultShell`（`auto` / `cmd` / `powershell` / `zsh` / `bash`）、`remoteCatalogEnabled`。**已废弃**：`customTools`（选择器不再暴露自定义命令；旧 `prefs.json` 仍能反序列化，但 `skip_serializing` 不写回，下次保存即清掉）
+- `defaultShell`（`auto` / `cmd` / `powershell` / `zsh` / `bash`）、`remoteCatalogEnabled`（**默认 `false`**，远程 catalog 更新已停用）。**已废弃**：`customTools`（选择器不再暴露自定义命令；旧 `prefs.json` 仍能反序列化，但 `skip_serializing` 不写回，下次保存即清掉）
 
 ## 产品约定（改 UI / 会话时遵守）
 
