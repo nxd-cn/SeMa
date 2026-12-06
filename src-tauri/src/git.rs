@@ -44,13 +44,6 @@ fn git_path() -> Option<&'static str> {
     GIT.get_or_init(|| resolve_command("git")).as_deref()
 }
 
-/// Drop every cached branch name. Called when the frontend reports a change it
-/// made itself (nothing today) or from tests; exposed for future invalidation.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn invalidate_branch_cache() {
-    branch_cache().lock().clear();
-}
-
 /// Normalize `git rev-parse --abbrev-ref HEAD` stdout for display.
 pub fn normalize_branch_name(raw: &str) -> Option<String> {
     let name = raw.trim();
@@ -219,9 +212,9 @@ mod tests {
     fn with_clean_cache<T>(f: impl FnOnce() -> T) -> T {
         static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        super::invalidate_branch_cache();
+        super::branch_cache().lock().clear();
         let out = f();
-        super::invalidate_branch_cache();
+        super::branch_cache().lock().clear();
         out
     }
 

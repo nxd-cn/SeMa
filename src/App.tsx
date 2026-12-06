@@ -12,7 +12,6 @@ import {
   MIN_FIT_COLS,
   MIN_FIT_ROWS,
   type CatalogStatus,
-  type CustomTool,
   type ToolInfo,
 } from "./api/tui";
 import ActivityToast from "./components/ActivityToast";
@@ -135,12 +134,6 @@ export default function App() {
   const [ctxMenu, setCtxMenu] = useState<ContextMenuState>(null);
   const [catalogStatus, setCatalogStatus] = useState<CatalogStatus | null>(null);
   const [catalogChecking, setCatalogChecking] = useState(false);
-  const [customTools, setCustomTools] = useState<CustomTool[]>([]);
-  const [customLabel, setCustomLabel] = useState("");
-  const [customCommand, setCustomCommand] = useState("");
-  const [customContinue, setCustomContinue] = useState("--continue");
-  const [customResumeId, setCustomResumeId] = useState("");
-  const [customSessionsRoot, setCustomSessionsRoot] = useState("");
   const updater = useAppUpdater();
 
   const showConfirm = useCallback((message: string) => {
@@ -162,76 +155,6 @@ export default function App() {
       /* keep the previous list */
     }
   }, []);
-
-  const saveCustomTools = useCallback(
-    async (next: CustomTool[]) => {
-      setCustomTools(next);
-      try {
-        await tui.setPrefs({ customTools: next });
-        await reloadTools();
-      } catch (err) {
-        alert(err instanceof Error ? err.message : String(err));
-        void reloadTools();
-      }
-    },
-    [reloadTools]
-  );
-
-  const addCustomTool = useCallback(async () => {
-    const label = customLabel.trim();
-    const command = customCommand.trim();
-    if (!label || !command) return;
-    const slug =
-      label
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-+|-+$/g, "") || String(Date.now());
-    let id = `custom-${slug}`;
-    let suffix = 2;
-    while (customTools.some((tool) => tool.id === id)) {
-      id = `custom-${slug}-${suffix++}`;
-    }
-    const continueArg = customContinue.trim();
-    const resumeIdArg = customResumeId.trim();
-    const sessionsRoot = customSessionsRoot.trim();
-    const tool: CustomTool = {
-      id,
-      label,
-      command,
-      continueArgs: continueArg ? [continueArg] : [],
-      idArgs: resumeIdArg ? resumeIdArg.split(/\s+/) : [],
-      sessions: sessionsRoot
-        ? {
-            kind: "jsonl",
-            root: sessionsRoot,
-            id: "filenameStem",
-            time: "mtime",
-          }
-        : undefined,
-      artifacts: sessionsRoot ? { enabled: true } : undefined,
-    };
-    await saveCustomTools([...customTools, tool]);
-    setCustomLabel("");
-    setCustomCommand("");
-    setCustomContinue("--continue");
-    setCustomResumeId("");
-    setCustomSessionsRoot("");
-  }, [
-    customContinue,
-    customCommand,
-    customLabel,
-    customResumeId,
-    customSessionsRoot,
-    customTools,
-    saveCustomTools,
-  ]);
-
-  const removeCustomTool = useCallback(
-    async (id: string) => {
-      await saveCustomTools(customTools.filter((tool) => tool.id !== id));
-    },
-    [customTools, saveCustomTools]
-  );
 
   const checkCatalog = useCallback(async () => {
     setCatalogChecking(true);
@@ -1171,7 +1094,6 @@ export default function App() {
         if (typeof prefs.termFontSize === "number") {
           st.setTermFontSize(clampTermFontSize(prefs.termFontSize));
         }
-        setCustomTools(Array.isArray(prefs.customTools) ? prefs.customTools : []);
 
         const { tools: listed } = await tui.listCli();
         st.setTools(listed);
@@ -1562,83 +1484,26 @@ export default function App() {
                 onClick={() => void pickCli(tool)}
               >
                 <span>{tool.label}</span>
-                {tool.custom ? (
-                  <button
-                    type="button"
-                    className="cli-remove"
-                    title="删除自定义命令"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void removeCustomTool(tool.id);
-                    }}
-                  >
-                    ×
-                  </button>
-                ) : null}
               </li>
             ))}
           </ul>
 
-          <div className="cli-custom">
-            <div className="cli-custom-row">
-              <input
-                type="text"
-                placeholder="显示名，如 Cursor Agent"
-                value={customLabel}
-                onChange={(e) => setCustomLabel(e.target.value)}
-              />
-              <input
-                type="text"
-                placeholder="命令，如 agent"
-                value={customCommand}
-                onChange={(e) => setCustomCommand(e.target.value)}
-              />
-            </div>
-            <div className="cli-custom-row">
-              <input
-                type="text"
-                placeholder="续聊参数，如 --continue（可空）"
-                value={customContinue}
-                onChange={(e) => setCustomContinue(e.target.value)}
-              />
-              <input
-                type="text"
-                placeholder="按 id 续聊，如 --resume {id}（可空）"
-                value={customResumeId}
-                onChange={(e) => setCustomResumeId(e.target.value)}
-              />
-            </div>
-            <div className="cli-custom-row">
-              <input
-                type="text"
-                placeholder="会话目录，如 {home}/.foo/sessions/{cwdHash}（可空）"
-                value={customSessionsRoot}
-                onChange={(e) => setCustomSessionsRoot(e.target.value)}
-              />
+          {/* Catalog internals v2026112501 · built-in/remote — meaningless to
+              a user picking a CLI, and the app already checks for updates in
+              the background on launch. Surface it only when it actually
+              failed, so a broken catalog is still discoverable. */}
+          {catalogStatus?.error ? (
+            <div className="cli-catalog cli-catalog-error">
+              <span title={catalogStatus.error}>CLI 适配更新失败</span>
               <button
                 type="button"
-                disabled={!customLabel.trim() || !customCommand.trim()}
-                onClick={() => void addCustomTool()}
+                disabled={catalogChecking || !catalogStatus.remoteEnabled}
+                onClick={() => void checkCatalog()}
               >
-                添加自定义命令
+                {catalogChecking ? "重试中..." : "重试"}
               </button>
             </div>
-          </div>
-
-          <div className="cli-catalog">
-            <span title={catalogStatus?.error || undefined}>
-              CLI 适配 v{catalogStatus?.effectiveVersion ?? "…"}
-              {catalogStatus?.source === "remote" ? " · 远程" : " · 内置"}
-              {catalogStatus?.error ? " · 更新失败" : ""}
-            </span>
-            <button
-              type="button"
-              disabled={catalogChecking || !catalogStatus?.remoteEnabled}
-              onClick={() => void checkCatalog()}
-            >
-              {catalogChecking ? "检查中..." : "检查适配更新"}
-            </button>
-          </div>
+          ) : null}
 
           <button
             id="cli-cancel"

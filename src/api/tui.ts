@@ -136,18 +136,6 @@ export type ToolInfo = {
   custom: boolean;
 };
 
-export type CustomTool = {
-  id: string;
-  label: string;
-  command: string;
-  args?: string[];
-  trustArgs?: string[];
-  continueArgs?: string[];
-  idArgs?: string[];
-  sessions?: unknown;
-  artifacts?: { enabled?: boolean };
-};
-
 export type CatalogStatus = {
   bundledVersion: number;
   remoteVersion?: number | null;
@@ -169,7 +157,6 @@ type Prefs = {
   termFontSize?: number;
   defaultShell?: string;
   remoteCatalogEnabled?: boolean;
-  customTools?: CustomTool[];
 };
 
 type CreateResult = {

@@ -25,7 +25,7 @@
 | OpenCode 数据 | `%USERPROFILE%\.local\share\opencode`；另试 `%APPDATA%\opencode` | `~/.local/share/opencode`；另试 `~/Library/Application Support/opencode` |
 | Kimi 数据 | `%USERPROFILE%\.kimi-code`（`$KIMI_CODE_HOME`） | `~/.kimi-code`（`$KIMI_CODE_HOME`） |
 | Terminal 启动 | `%COMSPEC%`（通常 `cmd.exe`）；直启 `.exe` | `$SHELL` → `/bin/zsh` → `/bin/bash`；直启 shell 路径 |
-| 自定义工具路径 | 含空白的路径（`C:\Program Files\…`）在 shell-first 下加双引号；纯 alias 与命令行不加 | 含空白的路径（`/Applications/My App/…`）加单引号；alias / `go run ./x` 不加 |
+| 自定义工具路径 | 仅影响远程 catalog 下发的 `protected: false` 条目：含空白的路径（`C:\Program Files\…`）在 shell-first 下加双引号；纯 alias 与命令行不加 | 同上：含空白的路径（`/Applications/My App/…`）加单引号；alias / `go run ./x` 不加 |
 | 路径比较 | `\` 与 `/`、盘符大小写；`resume` 模块已 normalize | POSIX；`realpath` 候选（`/var`→`/private/var`） |
 
 禁止：只在本机（某一边）验证通过就当完成；禁止把某一边的路径/命令硬编码成唯一实现；禁止用「全局改默认」去修单边 bug（应分支或兼容探测）。
@@ -114,7 +114,7 @@ cd src-tauri && cargo test
 
 - `sidebarWidth`、`sidebarCollapsed`
 - `layout` / 旧 `split`、`last`、`cliCounts`
-- `defaultShell`（`auto` / `cmd` / `powershell` / `zsh` / `bash`）、`customTools`、`remoteCatalogEnabled`
+- `defaultShell`（`auto` / `cmd` / `powershell` / `zsh` / `bash`）、`remoteCatalogEnabled`。**已废弃**：`customTools`（选择器不再暴露自定义命令；旧 `prefs.json` 仍能反序列化，但 `skip_serializing` 不写回，下次保存即清掉）
 
 ## 产品约定（改 UI / 会话时遵守）
 
@@ -143,7 +143,7 @@ cd src-tauri && cargo test
 - **重东西懒加载**：`marked`（约 43KB）只在预览 `.md` 时才用，走 `src/lib/markdownRender.ts` 的动态 `import()`，拆成独立 chunk。懒加载的视图必须处理「未就绪」：`renderMarkdownSync` 返回 `null` 时**降级显示原文**（同字号同容器），不允许先空白再跳变。其余重依赖（xterm 等）是核心功能，**不要**盲目懒加载。
 - **spawn 网格常量不重复**：`120×40` / 最小 `20×5` 各写一次——`pty.rs`（`SPAWN_COLS`/`SPAWN_ROWS`/`MIN_FIT_COLS`/`MIN_FIT_ROWS`）与 `src/api/tui.ts`（同名常量），`termFitSafe.ts` 从后者 re-export。`pty.rs` 的 `spawn_grid_is_documented` 测试守住两边数值。
 - **平台条件编译只改 `cfg`，别删代码**：仅供单平台使用的函数用 `#[cfg_attr(not(windows), allow(dead_code))]` 保留编译（双端单测都能跑），不要用 `#[cfg]` 直接去掉——否则 dead_code 警告会淹没真问题。
-- **自定义命令不能无脑加引号**：alias / shell 函数 / `go run ./x` 要留给 shell 展开；只有**路径形态且含空白**的命令才引号（`spawn::quote_command_if_path`）。
+- **命令引号不能无脑加**：alias / shell 函数 / `go run ./x` 要留给 shell 展开；只有**路径形态且含空白**的命令才加引号（`spawn::quote_command_if_path`）。远程 catalog 的 `protected: false` 条目仍走这条路径。
 - 新 CLI：优先加 `resources/cli-catalog.json` 的声明式 spec；（若存储复杂）再加 `resume/` native adapter；授信/续聊参数放 spec。
 - 设计稿：`docs/superpowers/specs/`；实现计划：`docs/superpowers/plans/`。
 - 分栏 `min-width: 240px`；host 未达约 20×5 格时不 fit / 不 resize。

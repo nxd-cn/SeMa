@@ -103,7 +103,7 @@ pub async fn prefs_set(
     let prefs = merge_prefs(load_prefs(&app), &partial);
     save_prefs(&app, &prefs)?;
 
-    let touches_catalog = ["customTools", "defaultShell", "remoteCatalogEnabled"]
+    let touches_catalog = ["defaultShell", "remoteCatalogEnabled"]
         .iter()
         .any(|key| partial.get(*key).is_some());
     if touches_catalog {

@@ -31,7 +31,12 @@ pub struct Prefs {
     pub default_shell: String,
     #[serde(default = "default_true")]
     pub remote_catalog_enabled: bool,
-    #[serde(default)]
+    /// Legacy: user-defined CLI entries used to be configurable here. The
+    /// picker no longer offers it (the bundled + remote catalog covers 19 CLIs,
+    /// and the extra fields — `--resume {id}`, session dir — needed internal
+    /// knowledge nobody could fill in correctly). The field stays so an older
+    /// `prefs.json` still deserializes; it is ignored and dropped on next save.
+    #[serde(default, skip_serializing)]
     pub custom_tools: Vec<CustomTool>,
 }
 
@@ -172,10 +177,56 @@ pub fn merge_prefs(mut prefs: Prefs, partial: &Value) -> Prefs {
     if let Some(v) = partial.get("remoteCatalogEnabled").and_then(|v| v.as_bool()) {
         prefs.remote_catalog_enabled = v;
     }
-    if let Some(v) = partial.get("customTools") {
-        if let Ok(tools) = serde_json::from_value::<Vec<CustomTool>>(v.clone()) {
-            prefs.custom_tools = tools;
-        }
-    }
+    // `customTools` is no longer accepted: the picker stopped exposing it. An
+    // existing value is kept in memory for this session (see `Prefs`) but never
+    // written back, so the stale entries disappear on the next save.
     prefs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_custom_tools_still_deserialize() {
+        // A `prefs.json` written by an older build carried `customTools`; it
+        // must not fail to load (that would reset every other preference).
+        let legacy = serde_json::json!({
+            "sidebarWidth": 200,
+            "customTools": [{
+                "id": "custom-my-agent",
+                "label": "My Agent",
+                "command": "agent",
+                "continueArgs": ["--continue"]
+            }]
+        });
+        let prefs: Prefs = serde_json::from_value(legacy).expect("legacy prefs must parse");
+        assert_eq!(prefs.sidebar_width, 200);
+        assert_eq!(prefs.custom_tools.len(), 1);
+    }
+
+    #[test]
+    fn custom_tools_are_not_written_back() {
+        // `skip_serializing` keeps the removed feature out of new saves, so the
+        // stale entries vanish on the next write instead of lingering forever.
+        let mut prefs = Prefs::default();
+        prefs.custom_tools = vec![CustomTool {
+            id: "custom-x".into(),
+            label: "X".into(),
+            command: "x".into(),
+            ..Default::default()
+        }];
+        let json = serde_json::to_value(&prefs).expect("serialize");
+        assert!(json.get("customTools").is_none());
+    }
+
+    #[test]
+    fn merge_ignores_incoming_custom_tools() {
+        // The picker no longer sends this key, but a stale client or a hand
+        // edited prefs file must not be able to re-introduce entries.
+        let mut prefs = Prefs::default();
+        let partial = serde_json::json!({ "customTools": [{ "id": "y", "label": "Y", "command": "y" }] });
+        prefs = merge_prefs(prefs, &partial);
+        assert!(prefs.custom_tools.is_empty());
+    }
 }
