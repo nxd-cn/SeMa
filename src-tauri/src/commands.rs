@@ -269,8 +269,8 @@ pub async fn session_create(
         tool,
         &cli_id,
         &cwd,
-        120,
-        40,
+        pty::SPAWN_COLS,
+        pty::SPAWN_ROWS,
         &catalog,
         ShellKind::parse(&prefs.default_shell),
         &launch_extra,
@@ -290,8 +290,8 @@ pub async fn session_create(
 }
 
 fn clamp_pty_size(cols: Option<u16>, rows: Option<u16>) -> (u16, u16) {
-    let c = cols.unwrap_or(120).max(20);
-    let r = rows.unwrap_or(40).max(5);
+    let c = cols.unwrap_or(pty::SPAWN_COLS).max(pty::MIN_FIT_COLS);
+    let r = rows.unwrap_or(pty::SPAWN_ROWS).max(pty::MIN_FIT_ROWS);
     (c, r)
 }
 
@@ -618,6 +618,20 @@ pub fn session_resize(
     pty::resize_session(&state.pty, &id, cols, rows)
 }
 
+/// Paste helper: when the clipboard has no text but holds an image, return an
+/// address the CLI can use — copied file path, web image URL, or a temp PNG in
+/// the app cache. `None` when there is no image. Win + Mac share this path.
+/// Blocking clipboard/PNG work runs off the UI thread.
+#[tauri::command]
+pub async fn clipboard_image_ref(app: AppHandle) -> Option<String> {
+    tokio::task::spawn_blocking(move || {
+        crate::clipboard_image::read_clipboard_image_ref(&app)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 /// Read-only current git branch for pane footer.
 /// Always returns a display string (`~` on any failure); never rejects the invoke.
 #[tauri::command]
@@ -637,6 +651,37 @@ pub async fn git_branch(cwd: String) -> String {
         }
         // JoinError (panic in worker), timeout, or unexpected → footer stays "~".
         _ => git::BRANCH_FALLBACK.to_string(),
+    }
+}
+
+/// Max bytes of a frontend log line. A stray `JSON.stringify(cyclo)` must not
+/// write megabytes into the log file.
+const FRONTEND_LOG_MAX: usize = 8 * 1024;
+
+/// Truncate a frontend message without splitting a multi-byte character.
+fn truncate_log_message(message: &str) -> String {
+    if message.len() <= FRONTEND_LOG_MAX {
+        return message.to_string();
+    }
+    let mut end = FRONTEND_LOG_MAX;
+    while end > 0 && !message.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…(truncated)", &message[..end])
+}
+
+/// Forward a frontend log line into the same log file the Rust side writes.
+///
+/// Release builds have no WebView console, so a `console.error` from the app
+/// (boot restore failure, updater error) would otherwise vanish. `level` is
+/// `"error"` / `"warn"` / `"info"`; anything else is treated as info.
+#[tauri::command]
+pub fn frontend_log(level: String, message: String) {
+    let msg = truncate_log_message(&message);
+    match level.trim().to_ascii_lowercase().as_str() {
+        "error" => log::error!(target: "app_lib::frontend", "{msg}"),
+        "warn" => log::warn!(target: "app_lib::frontend", "{msg}"),
+        _ => log::info!(target: "app_lib::frontend", "{msg}"),
     }
 }
 
@@ -839,7 +884,7 @@ pub fn open_path(path: String) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{quote_cmd_start_target, resolve_open_external_target};
+    use super::{quote_cmd_start_target, resolve_open_external_target, truncate_log_message};
     use std::fs;
     use std::path::Path;
 
@@ -879,5 +924,42 @@ mod tests {
         assert!(resolved.starts_with("file://"));
         assert!(Path::new(page.to_str().unwrap()).is_file());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    // ---- frontend_log truncation ----
+
+    #[test]
+    fn short_log_message_is_unchanged() {
+        assert_eq!(truncate_log_message("boom"), "boom");
+        assert_eq!(truncate_log_message(""), "");
+    }
+
+    #[test]
+    fn long_ascii_message_is_truncated() {
+        let long = "x".repeat(super::FRONTEND_LOG_MAX + 100);
+        let out = truncate_log_message(&long);
+        assert!(out.ends_with("…(truncated)"));
+        assert!(out.len() < long.len());
+        // Kept the cap, plus the marker.
+        assert_eq!(out.len(), super::FRONTEND_LOG_MAX + "…(truncated)".len());
+    }
+
+    #[test]
+    fn truncation_never_splits_a_multibyte_char() {
+        // Every char is 3 bytes, so the byte cap lands mid-character.
+        let long = "中".repeat(super::FRONTEND_LOG_MAX);
+        let out = truncate_log_message(&long);
+        // Must be valid UTF-8 that ends on a char boundary (no panic above,
+        // and slicing back out is safe).
+        let body = out.trim_end_matches("…(truncated)");
+        assert!(body.chars().all(|c| c == '中'));
+        assert!(body.len() <= super::FRONTEND_LOG_MAX);
+        assert!(body.len() % 3 == 0, "split a 3-byte char");
+    }
+
+    #[test]
+    fn message_exactly_at_the_cap_is_kept() {
+        let exact = "y".repeat(super::FRONTEND_LOG_MAX);
+        assert_eq!(truncate_log_message(&exact), exact);
     }
 }

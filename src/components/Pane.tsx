@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { tui } from "../api/tui";
 import { DEFAULT_SPLIT_RATIO } from "../lib/panePreview";
 import { usePaneArtifacts } from "../lib/usePaneArtifacts";
@@ -20,30 +20,38 @@ type Props = {
   pane: PaneState;
   visible: boolean;
   showDetach: boolean;
-  onFocus: () => void;
-  onClose: () => void;
-  onDetach: () => void;
-  onContinue: () => void;
-  onSubmitChat: () => void;
+  /**
+   * All handlers take the pane id instead of being pre-bound arrow functions.
+   * `App` creates them once with `useCallback`, so `memo` below can actually
+   * skip re-rendering panes whose props did not change — an inline
+   * `() => onClose(pane.id)` would be a new function on every App render and
+   * defeat it.
+   */
+  onFocus: (paneId: string) => void;
+  onClose: (paneId: string) => void;
+  onDetach: (paneId: string) => void;
+  onContinue: (paneId: string) => void;
+  onSubmitChat: (paneId: string) => void;
   /** Non-Enter keystrokes / paste — drop post-turn arm so typing echo does not pulse. */
-  onUserComposing?: () => void;
-  onCliSessionCleared?: () => void;
-  onActivityData: (data: string) => void;
+  onUserComposing?: (paneId: string) => void;
+  onCliSessionCleared?: (paneId: string) => void;
+  onActivityData: (paneId: string, data: string) => void;
   onRegisterArtifactsIdle?: (
     paneId: string,
     refreshIdle: (() => void) | null
   ) => void;
   onContextMenu: (
+    paneId: string,
     clientX: number,
     clientY: number,
     hasSelection: boolean
   ) => void;
-  onExit: () => void;
-  onTermReady: (handle: TermHandle | null) => void;
+  onExit: (paneId: string) => void;
+  onTermReady: (paneId: string, handle: TermHandle | null) => void;
   flex: number;
 };
 
-export default function Pane({
+function PaneImpl({
   pane,
   visible,
   showDetach,
@@ -61,6 +69,38 @@ export default function Pane({
   onTermReady,
   flex,
 }: Props) {
+  const pid = pane.id;
+
+  // Bind `pane.id` once here instead of in `App`, so every handler passed down
+  // to `TerminalHost` keeps a stable identity while this pane re-renders for
+  // its own reasons (busy dot, artifacts, branch).
+  const focus = useCallback(() => onFocus(pid), [onFocus, pid]);
+  const closePane = useCallback(() => onClose(pid), [onClose, pid]);
+  const detach = useCallback(() => onDetach(pid), [onDetach, pid]);
+  const cont = useCallback(() => onContinue(pid), [onContinue, pid]);
+  const submitChat = useCallback(() => onSubmitChat(pid), [onSubmitChat, pid]);
+  const userComposing = useMemo(
+    () => (onUserComposing ? () => onUserComposing(pid) : undefined),
+    [onUserComposing, pid]
+  );
+  const cliCleared = useMemo(
+    () => (onCliSessionCleared ? () => onCliSessionCleared(pid) : undefined),
+    [onCliSessionCleared, pid]
+  );
+  const activityData = useCallback(
+    (data: string) => onActivityData(pid, data),
+    [onActivityData, pid]
+  );
+  const ctxMenu = useCallback(
+    (x: number, y: number, hasSel: boolean) =>
+      onContextMenu(pid, x, y, hasSel),
+    [onContextMenu, pid]
+  );
+  const exited = useCallback(() => onExit(pid), [onExit, pid]);
+  const termReady = useCallback(
+    (handle: TermHandle | null) => onTermReady(pid, handle),
+    [onTermReady, pid]
+  );
   const tools = useAppStore((s) => s.tools);
   const toolLabel = toolLabelForCli(pane.cliId, tools);
   const chromeText = paneChromeText(pane.cliId, pane.cwd, tools);
@@ -134,7 +174,7 @@ export default function Pane({
     <div
       className={`term-pane${visible ? " visible" : ""}`}
       style={{ flex: `${flex} 1 0` }}
-      onMouseDown={() => onFocus()}
+      onMouseDown={() => focus()}
     >
       <div className="pane-chrome">
         <span className="pane-cwd" title={chromeText}>
@@ -152,7 +192,7 @@ export default function Pane({
               title="继续上次会话"
               onClick={(e) => {
                 e.stopPropagation();
-                onContinue();
+                cont();
               }}
             >
               ↻
@@ -165,7 +205,7 @@ export default function Pane({
               title="独立为新会话"
               onClick={(e) => {
                 e.stopPropagation();
-                onDetach();
+                detach();
               }}
             >
               ⤢
@@ -209,14 +249,14 @@ export default function Pane({
             }}
             onClick={(e) => {
               e.stopPropagation();
-              onClose();
+              closePane();
             }}
           >
             ×
           </button>
         </div>
       </div>
-      <div className="pane-body" onMouseDown={() => onFocus()}>
+      <div className="pane-body" onMouseDown={() => focus()}>
         <PaneSplitBody
           preview={preview}
           splitRatio={preview?.splitRatio ?? DEFAULT_SPLIT_RATIO}
@@ -267,13 +307,13 @@ export default function Pane({
               sessionId={pane.id}
               cliId={pane.cliId}
               visible={visible}
-              onSubmitChat={onSubmitChat}
-              onUserComposing={onUserComposing}
-              onCliSessionCleared={onCliSessionCleared}
-              onActivityData={onActivityData}
-              onContextMenu={onContextMenu}
-              onExit={onExit}
-              onTermReady={onTermReady}
+              onSubmitChat={submitChat}
+              onUserComposing={userComposing}
+              onCliSessionCleared={cliCleared}
+              onActivityData={activityData}
+              onContextMenu={ctxMenu}
+              onExit={exited}
+              onTermReady={termReady}
             />
           }
         />
@@ -313,3 +353,14 @@ export default function Pane({
     </div>
   );
 }
+
+/**
+ * Memoised so a store write that does not touch this pane (another pane's
+ * activity, a toast, the window focus flag) does not re-render its subtree.
+ * `pane` is a stable object reference from the store and all handlers are
+ * stable callbacks, so the default shallow compare is enough.
+ */
+const Pane = memo(PaneImpl);
+Pane.displayName = "Pane";
+
+export default Pane;

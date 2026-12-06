@@ -9,9 +9,13 @@ use tauri::image::Image;
 #[cfg(windows)]
 use tauri::Manager;
 
+/// Overlay icon edge in pixels (Windows taskbar overlay size).
+#[cfg_attr(not(windows), allow(dead_code))]
 const OVERLAY_SIZE: usize = 32;
 
 /// 3×5 digit bitmaps, MSB left; rows top→bottom.
+/// Digits drawn with `build_rgba`; Windows-only at runtime, shared in tests.
+#[cfg_attr(not(windows), allow(dead_code))]
 const DIGITS: [[u8; 5]; 10] = [
     [0b111, 0b101, 0b101, 0b101, 0b111], // 0
     [0b010, 0b110, 0b010, 0b010, 0b111], // 1
@@ -33,6 +37,11 @@ pub fn clamp_badge_count(n: i64) -> i32 {
 }
 
 /// Build 32×32 RGBA for Windows taskbar overlay. Empty when count clamps to 0.
+///
+/// Only Windows consumes the result (`apply_badge` → `set_overlay_icon`), but
+/// the renderer stays compiled and tested on macOS too — `cfg_attr` instead of
+/// `cfg` so the unit tests below keep running on both platforms.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn overlay_rgba_for_count(n: i64) -> Vec<u8> {
     let c = clamp_badge_count(n);
     if c == 0 {
@@ -41,6 +50,7 @@ pub fn overlay_rgba_for_count(n: i64) -> Vec<u8> {
     build_rgba(c as u32)
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn draw_digit(rgba: &mut [u8], digit: u32, ox: i32, oy: i32, scale: i32, color: [u8; 4]) {
     let Some(rows) = DIGITS.get(digit as usize) else {
         return;
@@ -65,6 +75,7 @@ fn draw_digit(rgba: &mut [u8], digit: u32, ox: i32, oy: i32, scale: i32, color: 
     }
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn build_rgba(count: u32) -> Vec<u8> {
     let mut rgba = vec![0u8; OVERLAY_SIZE * OVERLAY_SIZE * 4];
     let cx = (OVERLAY_SIZE - 1) as f32 / 2.0;

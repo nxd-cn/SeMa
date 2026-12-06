@@ -7,6 +7,10 @@ import {
 } from "react";
 import {
   tui,
+  SPAWN_COLS,
+  SPAWN_ROWS,
+  MIN_FIT_COLS,
+  MIN_FIT_ROWS,
   type CatalogStatus,
   type CustomTool,
   type ToolInfo,
@@ -20,6 +24,7 @@ import Sidebar from "./components/Sidebar";
 import TermColumnsScrollbar from "./components/TermColumnsScrollbar";
 import type { TermHandle } from "./components/TerminalHost";
 import { applyHorizontalWheel } from "./lib/horizontalWheel";
+import { dedupeLayoutGroups } from "./lib/dedupeLayout";
 import { clampDocFontSize, clampTermFontSize } from "./lib/docFontZoom";
 import { newSessionKeyAction } from "./lib/newSessionKeys";
 import { reorderGroupList } from "./lib/reorderGroups";
@@ -76,8 +81,16 @@ function sameCwd(a: string, b: string): boolean {
 }
 
 export default function App() {
-  const store = useAppStore();
-  const { groups, panes, activeGroupId, sidebarCollapsed, tools } = store;
+  // Subscribe per field, not to the whole store. `const store =
+  // useAppStore()` re-rendered this entire tree (Sidebar + every Pane +
+  // TerminalHost) on *any* store write — a toast, a focus flag, a pane's busy
+  // dot — and every write creates new inline props, so `memo` could not stop
+  // it either. Each selector below only fires when its own slice changes.
+  const groups = useAppStore((s) => s.groups);
+  const panes = useAppStore((s) => s.panes);
+  const activeGroupId = useAppStore((s) => s.activeGroupId);
+  const sidebarCollapsed = useAppStore((s) => s.sidebarCollapsed);
+  const tools = useAppStore((s) => s.tools);
 
   const groupSeq = useRef(0);
   const terms = useRef<Map<string, TermHandle>>(new Map());
@@ -782,7 +795,13 @@ export default function App() {
         }
       }
 
+      // Every per-pane ref entry goes with the pane. They are otherwise only
+      // cleared wholesale on reset, so a missed delete leaves residue behind
+      // (a stale `terms` handle would keep a disposed xterm reachable).
       terms.current.delete(id);
+      artifactsIdle.current.delete(id);
+      bindInFlight.current.delete(id);
+      followInFlight.current.delete(id);
       s.removePane(id);
 
       if (groupId) {
@@ -824,6 +843,9 @@ export default function App() {
       const ids = g.paneIds.slice();
       for (const id of ids) {
         terms.current.delete(id);
+        artifactsIdle.current.delete(id);
+        bindInFlight.current.delete(id);
+        followInFlight.current.delete(id);
         useAppStore.getState().removePane(id);
         try {
           await tui.killSession(id);
@@ -917,6 +939,34 @@ export default function App() {
     [persistLayout]
   );
 
+  // ---- Stable per-pane handlers for `Pane` ----
+  //
+  // `Pane` is memoised, so every handler it receives must keep a stable
+  // identity across App renders. These adapters exist only to convert
+  // "partial application of paneId happens in Pane" back into the existing
+  // callback signatures; `Pane` re-binds paneId itself.
+  const closeSessionPane = useCallback(
+    (paneId: string) => {
+      void closeSession(paneId);
+    },
+    [closeSession]
+  );
+
+  const openPaneContextMenu = useCallback(
+    (paneId: string, x: number, y: number, hasSelection: boolean) => {
+      setCtxMenu({ x, y, paneId, hasSelection });
+    },
+    []
+  );
+
+  const registerTermHandle = useCallback(
+    (paneId: string, handle: TermHandle | null) => {
+      if (handle) terms.current.set(paneId, handle);
+      else terms.current.delete(paneId);
+    },
+    []
+  );
+
   const onContinue = useCallback(
     async (sessionId: string) => {
       const s = useAppStore.getState();
@@ -933,10 +983,11 @@ export default function App() {
         cur = useAppStore.getState().panes[sessionId] || cur;
       }
       const handle = terms.current.get(sessionId);
-      // Fit first so spawn uses the real pane size (avoids TUI drawing at 120×40).
+      // Fit first so spawn uses the real pane size (avoids the TUI drawing at
+      // the spawn grid).
       handle?.refit();
-      const cols = Math.max(20, handle?.cols() || 120);
-      const rows = Math.max(5, handle?.rows() || 40);
+      const cols = Math.max(MIN_FIT_COLS, handle?.cols() || SPAWN_COLS);
+      const rows = Math.max(MIN_FIT_ROWS, handle?.rows() || SPAWN_ROWS);
       handle?.resetClear();
       try {
         const result = await tui.respawnSession({
@@ -981,6 +1032,14 @@ export default function App() {
       }
     },
     [bindCliSession, followCliSession, persistLayout, usedCliSessionIds]
+  );
+
+  // Declared after `onContinue` so the dependency is in scope.
+  const continueInPane = useCallback(
+    (paneId: string) => {
+      void onContinue(paneId);
+    },
+    [onContinue]
   );
 
   const startNewSession = useCallback(async () => {
@@ -1143,11 +1202,20 @@ export default function App() {
         } | null;
 
         if (layout?.groups?.length) {
-          groupsSpec = layout.groups;
-          activeGroupIndex =
+          // Guard against a `prefs.json` already poisoned by the old
+          // double-persist bug: the same logical group (same `cwd` + `cliId`
+          // sequence + title) may appear many times. Keep the LAST copy of each
+          // signature, which is the most recent one, and remap
+          // `activeGroupIndex` accordingly so the active tab survives.
+          const kept = dedupeLayoutGroups(layout.groups);
+          groupsSpec = kept.groups;
+          const raw =
             typeof layout.activeGroupIndex === "number"
               ? layout.activeGroupIndex
               : 0;
+          activeGroupIndex = kept.indexMap.has(raw)
+            ? kept.indexMap.get(raw)!
+            : 0;
         } else if (split?.cwd && Array.isArray(split.panes) && split.panes.length) {
           groupsSpec = [
             {
@@ -1235,12 +1303,23 @@ export default function App() {
           }
         }
         if (any && focusSessionId) {
-          setActivePane(focusSessionId);
+          // `skipSave: true` is required here. Without it `setActivePane`
+          // persists the layout mid-restore, and any groups still in the store
+          // from an earlier WebView session get written back next to the newly
+          // restored ones — the saved `layout.groups` then doubles on every
+          // launch (observed: 9 unique groups stored 4x = 36 tabs).
+          setActivePane(focusSessionId, { skipSave: true });
           await persistLayout();
         }
         syncBadge();
       } catch (err) {
+        // A failed restore used to be a silent `console.error`: the sidebar just
+        // came up empty with no trace. Keep the console line for dev and also
+        // ship it to the log file so release builds are diagnosable.
         console.error(err);
+        const detail =
+          err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+        tui.log("error", `layout restore failed: ${detail}`);
       }
     })();
   }, [openSession, persistLayout, setActivePane, syncBadge]);
@@ -1406,28 +1485,18 @@ export default function App() {
                         visible={visible}
                         showDetach={showDetach}
                         flex={pane.flex}
-                        onFocus={() => setActivePane(pane.id)}
-                        onClose={() => void closeSession(pane.id)}
-                        onDetach={() => detachSession(pane.id)}
-                        onContinue={() => void onContinue(pane.id)}
-                        onSubmitChat={() => noticeUserStartedChat(pane.id)}
-                        onUserComposing={() => noticeUserComposing(pane.id)}
-                        onCliSessionCleared={() => onCliSessionCleared(pane.id)}
-                        onActivityData={(data) => noteActivity(pane.id, data)}
+                        onFocus={setActivePane}
+                        onClose={closeSessionPane}
+                        onDetach={detachSession}
+                        onContinue={continueInPane}
+                        onSubmitChat={noticeUserStartedChat}
+                        onUserComposing={noticeUserComposing}
+                        onCliSessionCleared={onCliSessionCleared}
+                        onActivityData={noteActivity}
                         onRegisterArtifactsIdle={registerArtifactsIdle}
-                        onContextMenu={(x, y, hasSel) =>
-                          setCtxMenu({
-                            x,
-                            y,
-                            paneId: pane.id,
-                            hasSelection: hasSel,
-                          })
-                        }
-                        onExit={() => void closeSession(pane.id)}
-                        onTermReady={(handle) => {
-                          if (handle) terms.current.set(pane.id, handle);
-                          else terms.current.delete(pane.id);
-                        }}
+                        onContextMenu={openPaneContextMenu}
+                        onExit={closeSessionPane}
+                        onTermReady={registerTermHandle}
                       />
                       {showResizer && rightId ? (
                         <div

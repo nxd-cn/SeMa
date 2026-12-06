@@ -38,6 +38,10 @@ impl ShellKind {
     }
 }
 
+/// Windows `where` output → preferred `.cmd` / `.exe` / `.bat`. Unused on
+/// Unix builds, where `pick_unix_executable` handles the `which` output;
+/// `cfg_attr` (not `cfg`) keeps it compiled and unit-tested on both platforms.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn pick_win_executable(lines: &[String]) -> Option<String> {
     let list: Vec<String> = lines
         .iter()
@@ -160,9 +164,17 @@ fn build_windows_hidden_shell(
     args: &[String],
     shell: ShellKind,
 ) -> SpawnTarget {
-    let mut tokens = vec![command.to_string()];
+    // A custom tool command may be an absolute path containing spaces
+    // (`C:\Program Files\Acme\agent.exe`). Unquoted, `cmd /c` splits it into
+    // two tokens and spawn fails; a bare alias (`cursor-agent`) must stay
+    // unquoted so the shell can expand it.
+    let quoted = quote_command_if_path(command, QuoteFlavor::WindowsCmd);
+    let mut tokens = vec![quoted];
     match shell {
         ShellKind::Powershell => {
+            // `-Command` takes a script, so the exe path follows PowerShell
+            // quoting rules rather than cmd's double-quote behaviour.
+            tokens[0] = quote_command_if_path(command, QuoteFlavor::Powershell);
             tokens.extend(args.iter().map(|arg| quote_powershell(arg)));
             SpawnTarget {
                 file: "powershell.exe".into(),
@@ -184,9 +196,11 @@ fn build_windows_hidden_shell(
 
 #[cfg(not(windows))]
 fn build_unix_hidden_shell(command: &str, args: &[String], shell: ShellKind) -> SpawnTarget {
-    // Leave custom commands unquoted so shell aliases / functions / words like
-    // `go run ./cmd/agent` expand exactly as typed.
-    let mut line = command.to_string();
+    // Leave plain words unquoted so shell aliases / functions / commands like
+    // `go run ./cmd/agent` expand exactly as typed. Only path-like commands
+    // that contain whitespace are quoted — otherwise
+    // `/Applications/My App/bin/agent` would be split by the shell.
+    let mut line = quote_command_if_path(command, QuoteFlavor::Posix);
     for arg in args {
         line.push(' ');
         line.push_str(&quote_posix(arg));
@@ -228,6 +242,66 @@ fn resolve_unix_shell(shell: ShellKind) -> String {
 #[cfg_attr(windows, allow(dead_code))]
 pub fn quote_posix(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+/// How a command word gets quoted for a given shell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))]
+pub enum QuoteFlavor {
+    /// `$SHELL -ilc` / `sh -ic` — single quotes, `'` → `'\''`.
+    Posix,
+    /// `cmd.exe /d /s /c` — balanced double quotes; `cmd` cannot escape a
+    /// quote inside the command line, so embedded `"` is left as-is.
+    WindowsCmd,
+    /// `powershell -Command` — single quotes, `'` → `''`.
+    Powershell,
+}
+
+/// Quote a command word only when it is path-like and contains whitespace.
+///
+/// Custom tools may be configured as a bare alias (`cursor-agent`, which the
+/// shell must expand itself) or as an absolute path with spaces
+/// (`/Applications/My App/bin/agent`, `C:\Program Files\Acme\agent.exe`).
+/// Quoting every command would break aliases; quoting none breaks spaced paths.
+/// The path test keeps the existing alias behaviour intact on both platforms.
+pub fn quote_command_if_path(command: &str, flavor: QuoteFlavor) -> String {
+    if !command.contains(char::is_whitespace) {
+        return command.to_string();
+    }
+    if !looks_like_path(command) {
+        // e.g. `go run ./cmd/agent` — a command *line*, not a single word.
+        return command.to_string();
+    }
+    match flavor {
+        QuoteFlavor::Posix => quote_posix(command),
+        QuoteFlavor::Powershell => quote_powershell(command),
+        QuoteFlavor::WindowsCmd => format!("\"{command}\""),
+    }
+}
+
+/// A command that denotes a filesystem path rather than a shell word.
+///
+/// Covers POSIX absolute (`/…`), home-relative (`~/…`), and explicitly relative
+/// (`./…`, `../…`) forms, plus Windows drive (`C:\…`, `C:/…`) and UNC
+/// (`\\server\share`) paths. These are the forms a user pastes from Finder or
+/// Explorer, and the only ones where quoting cannot change shell semantics.
+fn looks_like_path(command: &str) -> bool {
+    let c = command;
+    if c.starts_with('/') || c.starts_with("~/") {
+        return true;
+    }
+    if c.starts_with("./") || c.starts_with("../") {
+        return true;
+    }
+    if c.starts_with("\\\\") {
+        return true; // UNC \\server\share\...
+    }
+    // Windows drive path: `X:\...` or `X:/...`
+    let bytes = c.as_bytes();
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/')
 }
 
 /// PowerShell single-quoted string: `'` → `''`.
@@ -336,5 +410,130 @@ mod tests {
             lower.ends_with("where.exe") || lower.ends_with("\\where"),
             "unexpected where path: {path}"
         );
+    }
+
+    // ---- custom tool command quoting (Win + macOS) ----
+
+    #[test]
+    fn bare_alias_stays_unquoted() {
+        // Aliases and shell functions must be expanded by the shell itself.
+        for flavor in [
+            QuoteFlavor::Posix,
+            QuoteFlavor::WindowsCmd,
+            QuoteFlavor::Powershell,
+        ] {
+            assert_eq!(
+                quote_command_if_path("cursor-agent", flavor),
+                "cursor-agent"
+            );
+            assert_eq!(quote_command_if_path("claude", flavor), "claude");
+        }
+    }
+
+    #[test]
+    fn command_line_without_path_stays_unquoted() {
+        // `go run ./cmd/agent` is a whole command line, not one path word;
+        // quoting it would try to execute a literal file with that name.
+        for flavor in [QuoteFlavor::Posix, QuoteFlavor::WindowsCmd] {
+            assert_eq!(
+                quote_command_if_path("go run ./cmd/agent", flavor),
+                "go run ./cmd/agent"
+            );
+        }
+    }
+
+    #[test]
+    fn spaced_absolute_path_is_quoted_on_both_platforms() {
+        let mac = "/Applications/My App/agent";
+        assert_eq!(
+            quote_command_if_path(mac, QuoteFlavor::Posix),
+            "'/Applications/My App/agent'"
+        );
+        let win = r"C:\Program Files\Acme\agent.exe";
+        assert_eq!(
+            quote_command_if_path(win, QuoteFlavor::WindowsCmd),
+            r#""C:\Program Files\Acme\agent.exe""#
+        );
+        assert_eq!(
+            quote_command_if_path(win, QuoteFlavor::Powershell),
+            r"'C:\Program Files\Acme\agent.exe'"
+        );
+    }
+
+    #[test]
+    fn spaced_path_forms_are_recognised() {
+        for cmd in [
+            "/Users/me/My Tools/agent",
+            "~/My Tools/agent",
+            "./My Tools/agent",
+            "../My Tools/agent",
+            r"C:\Program Files\Acme\agent.exe",
+            "C:/Program Files/Acme/agent.exe",
+            r"\\server\My Share\agent.exe",
+        ] {
+            assert!(
+                quote_command_if_path(cmd, QuoteFlavor::Posix).starts_with(['\'', '"']),
+                "expected quoting for {cmd}"
+            );
+        }
+    }
+
+    #[test]
+    fn path_without_spaces_is_left_alone() {
+        for cmd in [
+            "/opt/homebrew/bin/agent",
+            "/Applications/Agent.app/Contents/MacOS/agent",
+            r"C:\tools\agent.exe",
+            "./agent",
+        ] {
+            assert_eq!(quote_command_if_path(cmd, QuoteFlavor::Posix), cmd);
+            assert_eq!(quote_command_if_path(cmd, QuoteFlavor::WindowsCmd), cmd);
+        }
+    }
+
+    #[test]
+    fn posix_quoting_survives_single_quote_in_path() {
+        // `Shell's Tools` must not terminate the single-quoted string.
+        let cmd = "/Users/me/Shell's Tools/agent";
+        let quoted = quote_command_if_path(cmd, QuoteFlavor::Posix);
+        assert_eq!(quoted, r"'/Users/me/Shell'\''s Tools/agent'");
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn unix_shell_quotes_spaced_command() {
+        let target = build_unix_hidden_shell(
+            "/Applications/My App/agent",
+            &["--continue".to_string()],
+            ShellKind::Zsh,
+        );
+        assert_eq!(target.args[0], "-ilc");
+        assert_eq!(target.args[1], "'/Applications/My App/agent' '--continue'");
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn unix_shell_keeps_alias_unquoted() {
+        let target = build_unix_hidden_shell("cursor-agent", &[], ShellKind::Zsh);
+        assert_eq!(target.args[1], "cursor-agent");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_cmd_quotes_spaced_command() {
+        let target = build_windows_hidden_shell(
+            r"C:\Program Files\Acme\agent.exe",
+            &["--continue".to_string()],
+            ShellKind::Cmd,
+        );
+        assert_eq!(target.args[0], "/d");
+        assert_eq!(target.args[3], r#""C:\Program Files\Acme\agent.exe" --continue"#);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_cmd_keeps_alias_unquoted() {
+        let target = build_windows_hidden_shell("cursor-agent", &[], ShellKind::Cmd);
+        assert_eq!(target.args[3], "cursor-agent");
     }
 }

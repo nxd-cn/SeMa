@@ -13,7 +13,7 @@ use std::sync::Mutex;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::MainThreadMarker;
-use objc2::{define_class, msg_send, ClassType, MainThreadOnly, Message};
+use objc2::{define_class, msg_send, MainThreadOnly, Message};
 use objc2_app_kit::{
     NSApplication, NSApplicationPresentationOptions, NSView, NSWindow, NSWindowButton,
     NSWindowCollectionBehavior,

@@ -25,6 +25,7 @@
 | OpenCode 数据 | `%USERPROFILE%\.local\share\opencode`；另试 `%APPDATA%\opencode` | `~/.local/share/opencode`；另试 `~/Library/Application Support/opencode` |
 | Kimi 数据 | `%USERPROFILE%\.kimi-code`（`$KIMI_CODE_HOME`） | `~/.kimi-code`（`$KIMI_CODE_HOME`） |
 | Terminal 启动 | `%COMSPEC%`（通常 `cmd.exe`）；直启 `.exe` | `$SHELL` → `/bin/zsh` → `/bin/bash`；直启 shell 路径 |
+| 自定义工具路径 | 含空白的路径（`C:\Program Files\…`）在 shell-first 下加双引号；纯 alias 与命令行不加 | 含空白的路径（`/Applications/My App/…`）加单引号；alias / `go run ./x` 不加 |
 | 路径比较 | `\` 与 `/`、盘符大小写；`resume` 模块已 normalize | POSIX；`realpath` 候选（`/var`→`/private/var`） |
 
 禁止：只在本机（某一边）验证通过就当完成；禁止把某一边的路径/命令硬编码成唯一实现；禁止用「全局改默认」去修单边 bug（应分支或兼容探测）。
@@ -51,7 +52,7 @@ cd src-tauri && cargo test
 | API 门面 | `src/api/tui.ts` | `invoke` / `listen`，对齐原 `window.tui` |
 | Rust 入口 | `src-tauri/src/lib.rs` | 窗口、状态、plugins；Mac 红绿灯 / 沉浸缩放 |
 | Commands | `src-tauri/src/commands.rs` | session / prefs / cli / dialog / badge / `git_branch` |
-| PTY | `src-tauri/src/pty.rs` | portable-pty 会话表与事件推送 |
+| PTY | `src-tauri/src/pty.rs` | portable-pty 会话表与事件推送（输出按 UTF-8 **跨读块保留半字符**再解码，禁止逐块 `from_utf8_lossy`，否则中文/框线会变成 `�`） |
 | Git | `src-tauri/src/git.rs` | 只读当前分支（失败恒为 `~`） |
 | Catalog | `src-tauri/src/catalog/` + `resources/cli-catalog.json` | 声明式 CLI 清单、能力、签名远程更新 |
 | Detect / Spawn | `cli_detect.rs` / `spawn.rs` | 探测、启动（授信参数在 catalog spec） |
@@ -69,7 +70,7 @@ cd src-tauri && cargo test
 - **图标**：`src-tauri/icons/`（打包必需：`32x32` / `128x128` / `128x128@2x` / `icon.icns` / `icon.ico`；Win 满幅源 `icon.png`；Mac Dock 源 `icon-mac.png` → `icon.icns`）。勿提交 Store/UWP/`ios`/`android` 多余尺寸。换标后须重编（dev 缓存可能仍嵌旧图；Mac 可 `cargo clean -p sema`）
 - **窗口顶栏**：仅 macOS — `titleBarStyle: Overlay`、`MacTitleBar` 高 38px 与红绿灯同条；Win 保持侧栏 `+` + `#cli-toolbar`。设计见 `docs/superpowers/specs/2026-08-08-macos-titlebar-toolbar-design.md`
 - **Mac 绿钮「全屏」**：关闭 Spaces 全屏（`FullScreenNone`），绿钮切换沉浸缩放（铺满屏 + 藏菜单栏/Dock，红绿灯仍留在顶栏）；再点按保存的 frame 还原。勿再走系统 Spaces（会藏红绿灯到顶部热区）
-- **Git 分支底栏**：每栏底部固定一行；有分支显示分支图标+名；无 git / 失败显示 `~`（无图标）。只读，不可切换分支。命令 `git_branch` 永不因 git 缺失而 reject
+- **Git 分支底栏**：每栏底部固定一行；有分支显示分支图标+名；无 git / 失败显示 `~`（无图标）。只读，不可切换分支。命令 `git_branch` 永不因 git 缺失而 reject。**两层缓存**（`git.rs`）：`resolve_command("git")` 进程级 `OnceLock`（git 路径不会中途变）、分支名按 `cwd` 缓存 5s（`BRANCH_TTL`，上限 128 条）。前端 8s 轮询 + 多个 pane 常同 cwd，不缓存则每轮每栏 2 个子进程（`where`/`which` + `git`）。外部 `git checkout` 最多 5s（<= 一个轮询周期）后可见
 - **xterm 硬件光标**：Ink/TUI（Cursor 等）自绘反色光标；硬件光标常叠在同一格。勿用与背景同色的 `block`（`cursorBlink: false` 时 `!important` 铺底会盖掉反色格，表现为「能输入但无光标」）。AI CLI 用 `cursorStyle: "bar"` + 光标色=背景（无单元格填充，暗底上 1px 条不可见），并用 `lockInkHardwareCursor` 吞掉 DECSCUSR / 渲染时纠偏（CLI 运行中切回 `block` 会再次盖住反色格）。**Terminal**（`cliId === "terminal"`）无 Ink 自绘光标，用可见闪烁 `block` + 前景色光标（Win/Mac 相同），不锁样式
 - **分栏 fit 滚动**：点右上角 CLI 挤窄已有栏时，layout 可能把 `.xterm-viewport` 的 `scrollTop` 短暂置 0，xterm 会当成用户上滚并把 ydisp 拉到历史顶。`fitPane` 前后用 `termScroll` 快照/恢复；`ResizeObserver` 仅当本栏 textarea 已聚焦才 `focus`（避免抢新栏焦点）。**尺寸只有一条路径**：`fit.fit()` 后仅在 `term.cols/rows` 变化时把**同一组值**推给 PTY（`xterm` 与 PTY 必须同宽；否则 Ink 输入框每帧漂一行）；不再叠加自定义 `propose/clamp` 二次 `resize`。终端初始网格 **120×40** 与 `session_create` spawn 对齐；隐藏分栏也 fit。输出写队列未排空时 resize 短暂延迟（上限 500ms），避免在 TUI 重绘中途 reflow
 - **Spawn**：Windows 无扩展名 shim 时走 `cmd.exe /c`；Unix 直接 `tool.path` + args
@@ -99,7 +100,9 @@ cd src-tauri && cargo test
 - `session_create` → `{ id, label, canResume }`（默认新开会话，不自动续聊）
 - `session_respawn`（↻；失败则回退新会话）
 - `session_kill` / `session_write` / `session_resize` / `session_discover_cli_session`
+- `clipboard_image_ref` → 剪贴板无文本但有图片时返回可粘贴地址（文件路径 / 网页图片 URL / 临时 PNG 路径）；Win + Mac 共用的 arboard 实现
 - `git_branch` → 分支名或 `~`（永不抛错）
+- `frontend_log` → 前端诊断写入 Rust 日志文件（发布包无 WebView console，`console.error` 必须走这里才留得下）
 - `session_artifacts` / `session_artifacts_seq` → 按 `cliSessionId` 抽文档/链接（可选 `sinceSeq`）
 - `read_text_file` / `write_text_file` → 栏内文档读写
 - `pane_webview_open` / `pane_webview_set_bounds` / `pane_webview_set_visible` / `pane_webview_close` → 栏内链接/HTML 子 WebView
@@ -127,10 +130,20 @@ cd src-tauri && cargo test
 10. **侧栏 tab**：默认第一栏文件夹名；双击可改并写入 `layout.groups[].customTitle`；清空恢复默认。**拖动排序**（pointer 拖拽，非 HTML5 DnD）：拖到某 tab 上/下边缘（约各 25%）插入并重排，顺序随 `layout.groups` 持久化、下次启动恢复；**拖到标签中部**合并分栏。拖拽时禁用文字选中与 `:hover` 高亮（`#tabs.is-dragging`；仅保留合并目标 `drop-target` 与插入线 `drop-insert-before`）；被拖 tab 文字透明、由 ghost 显示标签名。右键或 Delete 关闭组。栏顶 chrome 导航条：`{tool.label} · {cwd}`（点两侧有空格）；**× 左侧**固定 **打开当前目录**（文件夹图标，`title`「打开当前目录」）→ `open_path(cwd)`（Mac Finder / Win Explorer）。逻辑见 `src/lib/reorderGroups.ts`、`src/components/Sidebar.tsx`。
 11. **会话产物条**：**Terminal 无产物图标**。绑定 `cliSessionId` 且非「待续聊」后，栏顶 **`.pane-actions`**（打开当前目录 / `×` 左侧）显示 **文件图标 + 文档数**、**地球图标 + 链接数**（UI **无「产物」**、无 chrome 下折叠条）。点击图标 → **Portal 悬浮下拉**（锚在图标下方、右对齐；`Esc`/点外关闭）。左键条目 → **栏内分屏**（左 xterm | 右内容，可拖分隔条）：`.md`/`.markdown` 默认**预览**、工具栏**单图标**切换编辑/预览；`.html`/`.htm` 与 `http(s)` 链接用 Tauri **子 WebView**；其余白名单文档为文本编辑器；**保存** Mac `⌘S` / Win `Ctrl+S`。行右侧 **打开**：链接 → 系统浏览器；文档 → 打开所在文件夹（Finder / Explorer）。右键条目 **Open** → 系统浏览器。按 `cliSessionId` 只读各 CLI 会话存储；**布局恢复 / 待 ↻ 时不展示**，须点 ↻ 或开聊后才有；↻ 续聊展示**全量历史**；新会话仅展示绑定后的新条目。不可栏内打开的 `http(s)` 在收集阶段过滤。**子 WebView 叠在主窗口 HTML 之上**：链接预览已开时，产物下拉打开须 **`pane_webview_set_visible(false)`**，右栏显示 URL/文件名占位，关菜单后恢复页面（Win+Mac 同逻辑）。**× 仅关右栏**；切组 hide WebView；`/clear`/`/new`/`/reset` 清空并关右栏；预览态仅内存。见 `docs/superpowers/specs/2026-08-16-in-pane-artifact-preview-design.md`。
 12. **Terminal**：CLI 选择器与栏顶 chrome 均显示 **Terminal**（无括号后缀）。后台 Win 启 `COMSPEC`/`cmd.exe`，Mac 启 `$SHELL`（回退 zsh/bash）。不可续聊、不 discover 会话 id、不显示 ↻。
+13. **粘贴图片**：粘贴时**文本优先**；剪贴板没有文本但有图片时，按「复制的图片文件路径（取第一张）→ 网页图片 URL（HTML `<img src>` / `data-src`，实体解码后仅取 `http(s)`）→ 位图存临时 PNG」取地址粘贴（`clipboard_image_ref`，Win/Mac 相同、CLI 无关）。临时图放 app cache `pasted-images/`，保留 7 天；含空格的路径自动加双引号。**不要**把多张图用空格/换行拼接粘贴（CLI 会当成多条参数）。
 
 ## 代码习惯
 
+- **日志发布包也要开**：`tauri-plugin-log` 在 release 也注册（`Warn` + `app_lib` 前缀 `Info`，只写文件不写 stdout），滚动上限 512KB 留 1 份。位置：macOS `~/Library/Logs/com.sema.app`，Windows `%LOCALAPPDATA%\com.sema.app\logs`。**前端**诊断走 `tui.log()` → `frontend_log` 命令进同一文件；禁止只 `console.error`（发布包看不到）。注意 crate 名是 `app_lib`，`level_for` 必须用这个前缀。
+- **store 订阅要细粒度**：`useAppStore((s) => s.x)` 逐字段订阅，**禁止** `useAppStore()` 解构整个 store——任何写入都会重渲整棵树。
+- **`Pane` 已 `memo`**：传给它的回调必须接收 `paneId` 且是稳定的 `useCallback`（`App` 里 `closeSessionPane` / `continueInPane` 等适配器），`Pane` 内部再按 `pane.id` 绑定。**不要**给 `Pane` 传内联箭头函数，否则 memo 失效。
+
 - 前端 TypeScript + React；后端 Rust（CommonJS Electron 已退役）。
+- **纯函数要有单测**：`src/lib/` 下的纯函数（布局去重、tab 排序、快捷键映射、清除命令检测、markdown 渲染等）用 `vitest`，随 `npm run test` / `check:pack` 跑。禁止只靠一次性临时脚本验证。
+- **重东西懒加载**：`marked`（约 43KB）只在预览 `.md` 时才用，走 `src/lib/markdownRender.ts` 的动态 `import()`，拆成独立 chunk。懒加载的视图必须处理「未就绪」：`renderMarkdownSync` 返回 `null` 时**降级显示原文**（同字号同容器），不允许先空白再跳变。其余重依赖（xterm 等）是核心功能，**不要**盲目懒加载。
+- **spawn 网格常量不重复**：`120×40` / 最小 `20×5` 各写一次——`pty.rs`（`SPAWN_COLS`/`SPAWN_ROWS`/`MIN_FIT_COLS`/`MIN_FIT_ROWS`）与 `src/api/tui.ts`（同名常量），`termFitSafe.ts` 从后者 re-export。`pty.rs` 的 `spawn_grid_is_documented` 测试守住两边数值。
+- **平台条件编译只改 `cfg`，别删代码**：仅供单平台使用的函数用 `#[cfg_attr(not(windows), allow(dead_code))]` 保留编译（双端单测都能跑），不要用 `#[cfg]` 直接去掉——否则 dead_code 警告会淹没真问题。
+- **自定义命令不能无脑加引号**：alias / shell 函数 / `go run ./x` 要留给 shell 展开；只有**路径形态且含空白**的命令才引号（`spawn::quote_command_if_path`）。
 - 新 CLI：优先加 `resources/cli-catalog.json` 的声明式 spec；（若存储复杂）再加 `resume/` native adapter；授信/续聊参数放 spec。
 - 设计稿：`docs/superpowers/specs/`；实现计划：`docs/superpowers/plans/`。
 - 分栏 `min-width: 240px`；host 未达约 20×5 格时不 fit / 不 resize。

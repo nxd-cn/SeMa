@@ -3,6 +3,7 @@ mod badge;
 pub mod catalog;
 mod claims;
 mod cli_detect;
+mod clipboard_image;
 mod commands;
 mod fs_text;
 mod git;
@@ -40,13 +41,36 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState::default())
         .setup(|app| {
-            if cfg!(debug_assertions) {
-                app.handle().plugin(
-                    tauri_plugin_log::Builder::default()
-                        .level(log::LevelFilter::Info)
-                        .build(),
-                )?;
-            }
+            // Logging is on in release builds too: `log::info!` / `log::warn!`
+            // are the only way to diagnose field reports (clipboard paste
+            // branch, PTY UTF-8 decoding, git fallbacks). Without this the
+            // shipping app drops every diagnostic.
+            //
+            // Release: `Warn` to the OS log dir only — `Info` + stdout would
+            // grow a file on every PTY/paste event and flush to a console that
+            // GUI builds do not have. The log dir is platform-standard:
+            //   macOS   ~/Library/Logs/com.sema.app
+            //   Windows %LOCALAPPDATA%\com.sema.app\logs
+            // Dev keeps `Info` on stdout so `tauri:dev` stays readable.
+            let log_builder = if cfg!(debug_assertions) {
+                tauri_plugin_log::Builder::default()
+                    .level(log::LevelFilter::Info)
+            } else {
+                tauri_plugin_log::Builder::default()
+                    .level(log::LevelFilter::Warn)
+                    // Our own modules log at Info for diagnostics. The lib crate
+                    // is named `app_lib` (see `[lib] name` in Cargo.toml), so
+                    // filter on that prefix — `"sema"` would never match and
+                    // every diagnostic would be dropped.
+                    .level_for("app_lib", log::LevelFilter::Info)
+                    .targets([tauri_plugin_log::Target::new(
+                        tauri_plugin_log::TargetKind::LogDir { file_name: None },
+                    )])
+                    // Keep one rolling file bounded instead of growing forever.
+                    .max_file_size(512 * 1024)
+                    .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepOne)
+            };
+            app.handle().plugin(log_builder.build())?;
             // Windows taskbar / window chrome: apply embedded default icon explicitly.
             // macOS Dock in `tauri dev` is set by Tauri from icons/icon.icns|png on Ready.
             if let Some(icon) = app.default_window_icon().cloned() {
@@ -129,6 +153,8 @@ pub fn run() {
             commands::session_kill,
             commands::session_write,
             commands::session_resize,
+            commands::clipboard_image_ref,
+            commands::frontend_log,
             commands::git_branch,
             commands::read_text_file,
             commands::write_text_file,

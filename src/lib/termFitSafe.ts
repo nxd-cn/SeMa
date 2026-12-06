@@ -1,38 +1,15 @@
-export const MIN_FIT_COLS = 20;
-export const MIN_FIT_ROWS = 5;
+import { MIN_FIT_COLS, MIN_FIT_ROWS } from "../api/tui";
 
-export function proposeFitDimensions(
-  clientWidth: number,
-  clientHeight: number,
-  cellWidth: number,
-  cellHeight: number,
-  opts?: { scrollbarWidth?: number; minCols?: number; minRows?: number }
-): { cols: number; rows: number } | null {
-  const minCols = opts?.minCols == null ? 2 : opts.minCols;
-  const minRows = opts?.minRows == null ? 1 : opts.minRows;
-  const sb = Math.max(0, opts?.scrollbarWidth || 0);
-  if (!(cellWidth > 0) || !(cellHeight > 0)) return null;
-  const w = Math.max(0, Number(clientWidth) || 0) - sb;
-  const h = Math.max(0, Number(clientHeight) || 0);
-  return {
-    cols: Math.max(minCols, Math.floor(w / cellWidth)),
-    rows: Math.max(minRows, Math.floor(h / cellHeight)),
-  };
-}
+// Re-exported so existing callers keep importing from here; the values
+// themselves live in one place next to the Rust constants they must match.
+export { MIN_FIT_COLS, MIN_FIT_ROWS };
 
-export function clampRowsToClientHeight(
-  rows: number,
-  cellHeight: number,
-  clientHeight: number
-): number {
-  let r = Math.max(1, rows | 0);
-  const ch = Number(cellHeight) || 0;
-  const h = Math.max(0, Number(clientHeight) || 0);
-  if (!(ch > 0)) return r;
-  while (r > 1 && r * ch > h) r--;
-  return r;
-}
-
+/**
+ * Whether the host box is large enough to fit a terminal at all.
+ *
+ * Dimensions are otherwise owned by `FitAddon.fit()` (single resize path);
+ * do not compute cols/rows here.
+ */
 export function canFitInHost(
   clientWidth: number,
   clientHeight: number,

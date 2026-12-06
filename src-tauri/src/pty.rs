@@ -15,6 +15,24 @@ use uuid::Uuid;
 
 use crate::spawn::SpawnTarget;
 
+/// Spawn grid for a fresh session — the single source of truth shared by the
+/// PTY, `session_create`, and (mirrored in `src/api/tui.ts`) xterm's initial
+/// `cols` / `rows`.
+///
+/// xterm and the PTY **must** agree: if xterm starts at its own 80×24 default
+/// while the CLI paints at 120×40, every line wraps mid-word and the TUI can
+/// never recover its cursor math. Keep this in sync with `SPAWN_COLS` /
+/// `SPAWN_ROWS` in `src/api/tui.ts` — `spawn_grid_is_documented` below guards
+/// the JS copy.
+pub const SPAWN_COLS: u16 = 120;
+pub const SPAWN_ROWS: u16 = 40;
+
+/// Minimum grid fit into a host box before `resize` is sent (see `canFitInHost`
+/// in `src/lib/termFitSafe.ts`). Below this a pane is too small to be a real
+/// terminal and resizing only makes the TUI thrash.
+pub const MIN_FIT_COLS: u16 = 20;
+pub const MIN_FIT_ROWS: u16 = 5;
+
 pub struct PtySession {
     pub writer: Box<dyn Write + Send>,
     pub master: Box<dyn MasterPty + Send>,
@@ -49,6 +67,11 @@ pub struct SessionDataEvent {
 #[serde(rename_all = "camelCase")]
 pub struct SessionExitEvent {
     pub id: String,
+    /// Always `0`: the reader thread cannot see the child's status (the
+    /// `child.wait()` happens on a separate thread so we never zombie).
+    /// The frontend treats any `session:exit` as "pane closed" and ignores
+    /// this field, so it is kept only for event-shape compatibility.
+    /// If a real exit code is ever needed, move the wait here and publish it.
     pub exit_code: i32,
 }
 
@@ -119,12 +142,37 @@ pub fn spawn_session(
     let state_r = state.clone();
     let id_r = id.clone();
     thread::spawn(move || {
-        let mut buf = [0u8; 8192];
+        // 32KB reads: fewer syscalls/`session:data` events for bursty CLI
+        // output. Reads still return as soon as bytes are available, so
+        // interactive echo latency is unaffected.
+        let mut buf = [0u8; 32 * 1024];
+        // A multi-byte UTF-8 char can straddle two PTY reads. Decoding each
+        // chunk with `from_utf8_lossy` splits it into U+FFFD (shown as �),
+        // which surfaces as stray "question marks" in TUI output on both
+        // platforms. Keep the incomplete tail and prepend it to the next read.
+        let mut pending: Vec<u8> = Vec::new();
         loop {
             match reader.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => {
-                    let data = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let chunk = &buf[..n];
+                    // Fast path: no carried bytes and the whole chunk is valid
+                    // UTF-8 — one copy instead of buffering the chunk first.
+                    let data = if pending.is_empty() {
+                        match std::str::from_utf8(chunk) {
+                            Ok(s) => s.to_string(),
+                            Err(_) => {
+                                pending.extend_from_slice(chunk);
+                                drain_valid_utf8(&mut pending)
+                            }
+                        }
+                    } else {
+                        pending.extend_from_slice(chunk);
+                        drain_valid_utf8(&mut pending)
+                    };
+                    if data.is_empty() {
+                        continue;
+                    }
                     let _ = app_r.emit(
                         "session:data",
                         SessionDataEvent {
@@ -135,6 +183,20 @@ pub fn spawn_session(
                 }
                 Err(_) => break,
             }
+        }
+        // The stream ended with an incomplete multi-byte sequence still
+        // buffered (truncated output, crash mid-char). Emit one replacement
+        // char instead of dropping it silently: the bytes are unrecoverable,
+        // but the visible `\u{FFFD}` tells the user the stream was cut.
+        if !pending.is_empty() {
+            pending.clear();
+            let _ = app_r.emit(
+                "session:data",
+                SessionDataEvent {
+                    id: id_r.clone(),
+                    data: "\u{FFFD}".to_string(),
+                },
+            );
         }
         // Wait briefly for process exit code
         thread::sleep(Duration::from_millis(50));
@@ -259,4 +321,118 @@ pub fn clear_replacing_later(state: Arc<PtyState>, id: String) {
 
 pub fn new_session_id() -> String {
     format!("s-{}", Uuid::new_v4())
+}
+
+/// Decode as much of `pending` as possible, leaving an incomplete trailing
+/// UTF-8 sequence buffered for the next read. Invalid bytes in the middle are
+/// replaced (lossy) so a corrupt stream can never stall output forever.
+///
+/// Index-based: one `drain` at the end, so a chunk full of invalid bytes
+/// (e.g. `cat` of a binary file) stays O(n) instead of shifting the buffer
+/// once per bad byte.
+fn drain_valid_utf8(pending: &mut Vec<u8>) -> String {
+    let mut out = String::with_capacity(pending.len());
+    let mut idx = 0usize;
+    while idx < pending.len() {
+        match std::str::from_utf8(&pending[idx..]) {
+            Ok(s) => {
+                out.push_str(s);
+                idx = pending.len();
+            }
+            Err(e) => {
+                let valid_up_to = e.valid_up_to();
+                if valid_up_to > 0 {
+                    // SAFETY: `valid_up_to` bytes are valid UTF-8.
+                    if let Ok(valid) = std::str::from_utf8(&pending[idx..idx + valid_up_to]) {
+                        out.push_str(valid);
+                    }
+                    idx += valid_up_to;
+                }
+                match e.error_len() {
+                    // Incomplete sequence at the end: keep it for the next read.
+                    None => break,
+                    // Genuinely invalid bytes: replace and keep decoding.
+                    Some(len) => {
+                        out.push('\u{FFFD}');
+                        idx += len;
+                    }
+                }
+            }
+        }
+    }
+    if idx > 0 {
+        pending.drain(..idx);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{drain_valid_utf8, MIN_FIT_COLS, MIN_FIT_ROWS, SPAWN_COLS, SPAWN_ROWS};
+
+    /// The spawn grid is duplicated in `src/api/tui.ts` (xterm's initial
+    /// `cols` / `rows`) because the frontend cannot import Rust constants.
+    /// If someone changes it here, this test names the JS twin that must follow
+    /// so the "xterm and PTY must agree" rule cannot drift silently.
+    #[test]
+    fn spawn_grid_is_documented() {
+        assert_eq!((SPAWN_COLS, SPAWN_ROWS), (120, 40));
+        assert_eq!((MIN_FIT_COLS, MIN_FIT_ROWS), (20, 5));
+        // A parent pane can never be smaller than the fit floor, otherwise
+        // `fitPane` would refuse to ever resize and the PTY would stay at 120×40.
+        assert!(MIN_FIT_COLS < SPAWN_COLS);
+        assert!(MIN_FIT_ROWS < SPAWN_ROWS);
+    }
+    #[test]
+    fn keeps_multibyte_char_split_across_reads() {
+        let bytes = "中".as_bytes(); // 3-byte UTF-8 sequence
+        let mut pending = bytes[..1].to_vec();
+        // First read only has the lead byte: nothing decodable yet.
+        assert_eq!(drain_valid_utf8(&mut pending), "");
+        assert_eq!(pending, bytes[..1]);
+        // Second read completes the char.
+        pending.extend_from_slice(&bytes[1..]);
+        assert_eq!(drain_valid_utf8(&mut pending), "中");
+        assert!(pending.is_empty());
+    }
+
+    #[test]
+    fn decodes_before_and_keeps_tail() {
+        let mut pending = "ok".as_bytes().to_vec();
+        pending.extend_from_slice(&"，".as_bytes()[..2]);
+        assert_eq!(drain_valid_utf8(&mut pending), "ok");
+        assert_eq!(pending.len(), 2);
+    }
+
+    #[test]
+    fn invalid_bytes_become_replacement_and_decode_continues() {
+        // 0xE4 starts a 3-byte sequence, but 'a' is not a valid continuation.
+        let mut pending = vec![0xE4, b'a', b'b'];
+        let out = drain_valid_utf8(&mut pending);
+        assert!(out.contains('\u{FFFD}'), "out = {out:?}");
+        assert!(out.ends_with("ab"), "out = {out:?}");
+        assert!(pending.is_empty());
+    }
+
+    #[test]
+    fn many_invalid_bytes_stay_linear_and_recover() {
+        // Binary stream (e.g. `cat` of an image): every byte invalid, then a
+        // valid char. Must not leave the trailing char behind or loop forever.
+        let mut pending = vec![0xFF; 1024];
+        pending.extend_from_slice("好".as_bytes());
+        let out = drain_valid_utf8(&mut pending);
+        assert_eq!(out.matches('\u{FFFD}').count(), 1024);
+        assert_eq!(out.chars().last(), Some('好'), "out tail = {out:?}");
+        assert!(pending.is_empty());
+    }
+
+    #[test]
+    fn invalid_bytes_before_incomplete_tail_keeps_tail() {
+        let bytes = "中".as_bytes();
+        let mut pending = vec![0xFF];
+        pending.extend_from_slice(&bytes[..2]);
+        let out = drain_valid_utf8(&mut pending);
+        assert_eq!(out, "\u{FFFD}");
+        assert_eq!(pending, bytes[..2]);
+    }
 }

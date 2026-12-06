@@ -1,8 +1,12 @@
-import { useCallback, useEffect, useRef } from "react";
-import { marked } from "marked";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { tui } from "../api/tui";
 import { docSaveKeyAction, docSaveShortcutLabel } from "../lib/docSaveKeys";
 import { docFontSizeFromWheel } from "../lib/docFontZoom";
+import {
+  loadMarkdownParser,
+  markdownReady,
+  renderMarkdownSync,
+} from "../lib/markdownRender";
 import { isMarkdownPath } from "../lib/panePreview";
 import { useAppStore } from "../store/appStore";
 import ChromeVScrollbar from "./ChromeVScrollbar";
@@ -15,14 +19,6 @@ export function confirmDiscardUnsaved(
 ): boolean {
   if (!dirty) return true;
   return confirmFn(DISCARD_UNSAVED_MESSAGE);
-}
-
-function renderMarkdown(text: string): string {
-  try {
-    return marked.parse(text, { async: false });
-  } catch {
-    return "";
-  }
 }
 
 type DocMode = "preview" | "edit";
@@ -138,6 +134,30 @@ export default function PaneDocView({
   fontSizeRef.current = docFontSize;
   const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // `marked` is loaded on demand (see `markdownRender.ts`) so it stays out of
+  // the startup bundle. Until it arrives, the preview shows the raw text at
+  // the same font size — a blank pane would be a visible layout jump.
+  const [parserReady, setParserReady] = useState(markdownReady);
+
+  useEffect(() => {
+    if (!showPreview || parserReady) return;
+    let cancelled = false;
+    void loadMarkdownParser()
+      .then(() => {
+        if (!cancelled) setParserReady(true);
+      })
+      .catch(() => {
+        // Chunk load failed (offline first run). Keep the raw-text fallback;
+        // switching back to edit mode retries the import.
+        if (!cancelled) setParserReady(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showPreview, parserReady]);
+
+  const renderedHtml = showPreview ? renderMarkdownSync(text) : null;
+
   useEffect(() => {
     return () => {
       if (!persistTimerRef.current) return;
@@ -195,14 +215,28 @@ export default function PaneDocView({
     >
       <div className="chrome-vscroll-shell">
         {showPreview ? (
-          <div
-            ref={(el) => {
-              scrollRef.current = el;
-            }}
-            className="pane-doc-preview pane-doc-sandbox chrome-vscroll-port"
-            style={fontStyle}
-            dangerouslySetInnerHTML={{ __html: renderMarkdown(text) }}
-          />
+          renderedHtml == null ? (
+            // Parser chunk still loading: raw text keeps the pane occupied so
+            // the switch to HTML is not a jump.
+            <pre
+              ref={(el) => {
+                scrollRef.current = el;
+              }}
+              className="pane-doc-preview pane-doc-sandbox chrome-vscroll-port"
+              style={fontStyle}
+            >
+              {text}
+            </pre>
+          ) : (
+            <div
+              ref={(el) => {
+                scrollRef.current = el;
+              }}
+              className="pane-doc-preview pane-doc-sandbox chrome-vscroll-port"
+              style={fontStyle}
+              dangerouslySetInnerHTML={{ __html: renderedHtml }}
+            />
+          )
         ) : (
           <textarea
             ref={(el) => {

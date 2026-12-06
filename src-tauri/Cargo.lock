@@ -3480,9 +3480,11 @@ dependencies = [
 name = "sema"
 version = "0.1.0"
 dependencies = [
+ "arboard",
  "base64 0.22.1",
  "dirs",
  "ed25519-dalek",
+ "image",
  "log",
  "md-5",
  "objc2",

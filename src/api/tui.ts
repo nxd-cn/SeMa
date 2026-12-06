@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { listen } from "@tauri-apps/api/event";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import {
   clipboardAction,
@@ -22,6 +22,97 @@ import {
 
 const isMac = navigator.userAgent.includes("Mac");
 const isWin = navigator.userAgent.includes("Windows");
+
+/**
+ * Spawn grid for a fresh session. **Must match** `SPAWN_COLS` / `SPAWN_ROWS`
+ * in `src-tauri/src/pty.rs`.
+ *
+ * `session_create` opens the PTY at this size, so xterm has to start on the
+ * same grid: an 80×24 xterm against a 120×40 PTY wraps every line mid-word and
+ * the TUI never recovers its cursor math.
+ */
+export const SPAWN_COLS = 120;
+export const SPAWN_ROWS = 40;
+
+/**
+ * Smallest grid worth resizing to; below this a pane is too small to be a real
+ * terminal and `resize` only makes the TUI thrash. Mirrors
+ * `MIN_FIT_COLS` / `MIN_FIT_ROWS` in `src-tauri/src/pty.rs` and
+ * `src/lib/termFitSafe.ts`.
+ */
+export const MIN_FIT_COLS = 20;
+export const MIN_FIT_ROWS = 5;
+
+// One Tauri event listener per backend event, fanning out to subscribers.
+// Registering a listener per consumer made every payload fan out to N JS
+// callbacks and payload deserializations (N = open panes for session:data).
+//
+// Listener registration is lazy + idempotent: the first subscriber arms the
+// single `listen()`; later ones reuse it. Unsubscribing only drops the handler
+// from the set — the Tauri listener stays armed for the process lifetime,
+// which is correct here because these events are app-global and re-arming on
+// every pane open/close would drop payloads in the gaps.
+const sessionDataHandlers = new Map<string, Set<(data: string) => void>>();
+const sessionExitHandlers = new Map<string, Set<() => void>>();
+const catalogUpdatedHandlers = new Set<(status: CatalogStatus) => void>();
+let sessionDataListening = false;
+let sessionExitListening = false;
+let catalogUpdatedListening = false;
+
+function ensureSessionDataListener(): void {
+  if (sessionDataListening) return;
+  sessionDataListening = true;
+  void listen<{ id: string; data: string }>("session:data", (e) => {
+    const handlers = sessionDataHandlers.get(e.payload.id);
+    if (!handlers) return;
+    for (const cb of handlers) cb(e.payload.data);
+  }).catch(() => {
+    sessionDataListening = false;
+  });
+}
+
+function ensureSessionExitListener(): void {
+  if (sessionExitListening) return;
+  sessionExitListening = true;
+  void listen<{ id: string }>("session:exit", (e) => {
+    const handlers = sessionExitHandlers.get(e.payload.id);
+    if (!handlers) return;
+    for (const cb of handlers) cb();
+  }).catch(() => {
+    sessionExitListening = false;
+  });
+}
+
+function ensureCatalogUpdatedListener(): void {
+  if (catalogUpdatedListening) return;
+  catalogUpdatedListening = true;
+  void listen<CatalogStatus>("catalog:updated", (e) => {
+    for (const cb of catalogUpdatedHandlers) cb(e.payload);
+  }).catch(() => {
+    catalogUpdatedListening = false;
+  });
+}
+
+function onSessionEvent<T>(
+  map: Map<string, Set<(value: T) => void>>,
+  id: string,
+  cb: (value: T) => void,
+  ensureListener: () => void
+): () => void {
+  ensureListener();
+  let handlers = map.get(id);
+  if (!handlers) {
+    handlers = new Set();
+    map.set(id, handlers);
+  }
+  handlers.add(cb);
+  return () => {
+    const current = map.get(id);
+    if (!current) return;
+    current.delete(cb);
+    if (current.size === 0) map.delete(id);
+  };
+}
 
 type Capabilities = {
   resume: boolean;
@@ -163,14 +254,10 @@ export const tui = {
   catalogStatus: () => invoke<CatalogStatus>("catalog_status"),
   catalogCheckUpdate: () => invoke<CatalogStatus>("catalog_check_update"),
   onCatalogUpdated: (cb: (status: CatalogStatus) => void): (() => void) => {
-    let un: UnlistenFn | undefined;
-    void listen<CatalogStatus>("catalog:updated", (e) =>
-      cb(e.payload)
-    ).then((fn) => {
-      un = fn;
-    });
+    ensureCatalogUpdatedListener();
+    catalogUpdatedHandlers.add(cb);
     return () => {
-      un?.();
+      catalogUpdatedHandlers.delete(cb);
     };
   },
   pickFolder: () =>
@@ -238,6 +325,18 @@ export const tui = {
     invoke<void>("pane_webview_set_hit_test", { id: args.id, hit_test: args.hitTest }),
   paneWebviewClose: (id: string) =>
     invoke<void>("pane_webview_close", { id }),
+  /**
+   * Send a frontend diagnostic to the Rust log file. Release builds have no
+   * WebView console, so this is the only way a `console.error` reaches a log a
+   * user can email back. Fire-and-forget: logging must never throw into UI code.
+   */
+  log: (level: "error" | "warn" | "info", message: string): void => {
+    try {
+      void invoke("frontend_log", { level, message }).catch(() => {});
+    } catch {
+      /* bridge unavailable (e.g. running the UI outside Tauri) */
+    }
+  },
   /** Current git branch for cwd, or `~` when not a repo / git missing / errors. */
   gitBranch: async (cwd: string) => {
     try {
@@ -250,6 +349,9 @@ export const tui = {
   },
   clipboardRead: () => readText(),
   clipboardWrite: (text: string) => writeText(String(text ?? "")),
+  /** No-text clipboard image → path/URL/temp-PNG address to paste into a CLI. */
+  clipboardImageRef: (): Promise<string | null> =>
+    invoke<string | null>("clipboard_image_ref"),
   clipboardAction: (ev: KeyboardEvent, hasSelection: boolean) =>
     clipboardAction(ev, { hasSelection: !!hasSelection, isMac }),
   selectionDeleteAction: (ev: KeyboardEvent, hasSelection: boolean) =>
@@ -264,26 +366,8 @@ export const tui = {
   dataLooksLikeSubmit,
   looksLikeCliClearSubmit,
   pushCliClearBuffer,
-  onData: (cb: (payload: { id: string; data: string }) => void): (() => void) => {
-    let un: UnlistenFn | undefined;
-    void listen<{ id: string; data: string }>("session:data", (e) =>
-      cb(e.payload)
-    ).then((fn) => {
-      un = fn;
-    });
-    return () => {
-      un?.();
-    };
-  },
-  onExit: (cb: (payload: { id: string; exitCode: number }) => void): (() => void) => {
-    let un: UnlistenFn | undefined;
-    void listen<{ id: string; exitCode: number }>("session:exit", (e) =>
-      cb(e.payload)
-    ).then((fn) => {
-      un = fn;
-    });
-    return () => {
-      un?.();
-    };
-  },
+  onSessionData: (id: string, cb: (data: string) => void): (() => void) =>
+    onSessionEvent(sessionDataHandlers, id, cb, ensureSessionDataListener),
+  onSessionExit: (id: string, cb: () => void): (() => void) =>
+    onSessionEvent(sessionExitHandlers, id, cb, ensureSessionExitListener),
 };

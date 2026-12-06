@@ -1186,6 +1186,13 @@ body {
   line-height: 1.55;
   color: #ddd;
 }
+/* Raw-text fallback while the `marked` chunk loads: same box, no pre margin. */
+pre.pane-doc-preview {
+  margin: 0;
+  font-family: inherit;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
 .pane-doc-sandbox h1,
 .pane-doc-sandbox h2,
 .pane-doc-sandbox h3,

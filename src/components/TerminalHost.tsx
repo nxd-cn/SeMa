@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
-import { tui } from "../api/tui";
+import { tui, SPAWN_COLS, SPAWN_ROWS, MIN_FIT_COLS, MIN_FIT_ROWS } from "../api/tui";
 import { termFontSizeFromWheel } from "../lib/docFontZoom";
 import { attachImeHeuristic } from "../lib/imeAnchor";
 import {
@@ -160,7 +160,7 @@ export default function TerminalHost({
 
     const cols = term.cols | 0;
     const rows = term.rows | 0;
-    if (cols < 20 || rows < 5) return;
+    if (cols < MIN_FIT_COLS || rows < MIN_FIT_ROWS) return;
 
     const prev = lastSentSizeRef.current;
     if (!prev || prev.cols !== cols || prev.rows !== rows) {
@@ -185,12 +185,12 @@ export default function TerminalHost({
     const fg = "#cccccc";
     const isSystemTerminal = cliId === "terminal";
     const term = new Terminal({
-      // Match the PTY size used by session_create (120x40 in
-      // src-tauri/src/commands.rs). If xterm starts at its own default 80x24
-      // while the CLI paints at 120x40, every line wraps mid-word and the TUI
-      // can never recover its cursor math.
-      cols: 120,
-      rows: 40,
+      // Match the spawn grid the PTY opened with (`SPAWN_COLS` / `SPAWN_ROWS`,
+      // shared with `src-tauri/src/pty.rs`). An 80×24 xterm against a 120×40
+      // PTY wraps every line mid-word and the TUI never recovers its cursor
+      // math.
+      cols: SPAWN_COLS,
+      rows: SPAWN_ROWS,
       cursorBlink: isSystemTerminal,
       cursorStyle: isSystemTerminal ? "block" : "bar",
       cursorWidth: 1,
@@ -365,9 +365,26 @@ export default function TerminalHost({
       if (action === "paste") {
         ev.preventDefault();
         ev.stopPropagation();
-        void tui.clipboardRead().then((text) => {
-          if (text) writeToSession(text);
-        });
+        void (async () => {
+          let text = "";
+          try {
+            text = await tui.clipboardRead();
+          } catch {
+            text = "";
+          }
+          if (text) {
+            writeToSession(text);
+            return;
+          }
+          // No text on the clipboard: if it holds an image, paste its address
+          // (copied file path / web-image URL / temp PNG) instead.
+          try {
+            const ref = await tui.clipboardImageRef();
+            if (ref) writeToSession(ref);
+          } catch {
+            /* no image or clipboard unavailable — nothing to paste */
+          }
+        })();
         return false;
       }
       return true;
@@ -378,74 +395,119 @@ export default function TerminalHost({
     let pendingWrites = 0;
     let lastParseDoneAt = 0;
 
-    const unData = tui.onData(({ id, data }) => {
-      if (id !== sessionId) return;
-      pendingWrites++;
-      term.write(data, () => {
-        pendingWrites--;
-        lastParseDoneAt = performance.now();
-      });
-      callbacks.current.onActivityData(data);
-    });
-
-    const unExit = tui.onExit(({ id }) => {
-      if (id !== sessionId) return;
-      callbacks.current.onExit?.();
-    });
-
     // One resize path for every trigger (ResizeObserver / window resize /
-    // pane show). Wait for xterm's write queue to drain before fitting, with a
-    // cap so a continuously streaming reply still gets resized eventually.
+    // pane show). A fit requested during output is deferred until the write
+    // queue drains and the stream has been quiet for QUIET_MS, with a cap so a
+    // continuously streaming reply still gets resized eventually. Drain
+    // callbacks re-arm the check — no fixed polling interval.
     const QUIET_MS = 120;
     const MAX_DEFER_MS = 500;
     let fitRaf = 0;
     let fitTimer: number | null = null;
     let deferredSince = 0;
+    let fitDeferred = false;
 
-    const clearScheduledFit = () => {
+    const clearFitRaf = () => {
       if (fitRaf) {
         cancelAnimationFrame(fitRaf);
         fitRaf = 0;
       }
+    };
+
+    const clearFitTimer = () => {
       if (fitTimer != null) {
         window.clearTimeout(fitTimer);
         fitTimer = null;
       }
     };
 
+    // Cancel *every* pending fit: the deferred-fit state, its timer, and any
+    // already-queued rAF. One call so callers cannot cancel half of it — a rAF
+    // left behind would run `fitNow()` after unmount on a disposed xterm.
+    const cancelPendingFits = () => {
+      fitDeferred = false;
+      deferredSince = 0;
+      clearFitTimer();
+      clearFitRaf();
+    };
+
+    // Set on unmount so a callback that already fired (or a rAF scheduled
+    // before cleanup) cannot start a new fit cycle.
+    let disposed = false;
+
     const fitNow = () => {
+      if (disposed) return;
       const keepFocus = termOwnsFocus(term.textarea, document.activeElement);
       fitPane();
       // Sibling pane resize must not steal focus from the new CLI.
       if (keepFocus && visibleRef.current) focusTerm(term);
     };
 
-    const scheduleFit = () => {
-      clearScheduledFit();
-      const now = performance.now();
-      const quietFor = now - lastParseDoneAt;
-      const busy = pendingWrites > 0 || quietFor < QUIET_MS;
-      const deferredFor = deferredSince ? now - deferredSince : 0;
-      if (busy && deferredFor < MAX_DEFER_MS) {
-        if (!deferredSince) deferredSince = now;
-        const wait =
-          Math.min(
-            Math.max(QUIET_MS - quietFor, 32),
-            MAX_DEFER_MS - deferredFor
-          ) + 16;
-        fitTimer = window.setTimeout(() => {
-          fitTimer = null;
-          scheduleFit();
-        }, wait);
-        return;
-      }
-      deferredSince = 0;
+    const queueFitRaf = () => {
+      if (fitRaf || disposed) return;
       fitRaf = requestAnimationFrame(() => {
         fitRaf = 0;
         fitNow();
       });
     };
+
+    function armDeferredFitTimer() {
+      if (fitTimer != null || disposed) return;
+      const now = performance.now();
+      const quietLeft = Math.max(16, QUIET_MS - (now - lastParseDoneAt) + 16);
+      const capLeft = Math.max(16, MAX_DEFER_MS - (now - deferredSince));
+      fitTimer = window.setTimeout(() => {
+        fitTimer = null;
+        runDeferredFitIfReady();
+      }, Math.min(quietLeft, capLeft));
+    }
+
+    function runDeferredFitIfReady() {
+      if (!fitDeferred || disposed) return;
+      const now = performance.now();
+      const quiet = pendingWrites === 0 && now - lastParseDoneAt >= QUIET_MS;
+      if (quiet || now - deferredSince >= MAX_DEFER_MS) {
+        cancelPendingFits();
+        queueFitRaf();
+      } else {
+        armDeferredFitTimer();
+      }
+    }
+
+    const scheduleFit = () => {
+      if (disposed) return;
+      const now = performance.now();
+      const busy = pendingWrites > 0 || now - lastParseDoneAt < QUIET_MS;
+      if (!busy) {
+        cancelPendingFits();
+        queueFitRaf();
+        return;
+      }
+      if (!fitDeferred) {
+        fitDeferred = true;
+        deferredSince = now;
+      }
+      armDeferredFitTimer();
+    };
     scheduleFitRef.current = scheduleFit;
+
+    const unData = tui.onSessionData(sessionId, (data) => {
+      pendingWrites++;
+      term.write(data, () => {
+        pendingWrites--;
+        lastParseDoneAt = performance.now();
+        // Queue drained: re-check the deferred fit instead of polling. The
+        // quiet-window/cap decision still lives in the timer.
+        if (pendingWrites === 0 && fitDeferred) {
+          armDeferredFitTimer();
+        }
+      });
+      callbacks.current.onActivityData(data);
+    });
+
+    const unExit = tui.onSessionExit(sessionId, () => {
+      callbacks.current.onExit?.();
+    });
 
     const ro =
       typeof ResizeObserver === "function"
@@ -466,7 +528,10 @@ export default function TerminalHost({
       dataDisp.dispose();
       imeCommit.detach();
       ro?.disconnect();
-      clearScheduledFit();
+      // Order matters: flip the guard before cancelling so any callback that
+      // fires during teardown silently returns instead of rescheduling.
+      disposed = true;
+      cancelPendingFits();
       scheduleFitRef.current = () => {};
       try {
         capsLockIme?.detach();
