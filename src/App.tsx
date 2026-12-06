@@ -1047,6 +1047,78 @@ export default function App() {
     return () => el.removeEventListener("wheel", onWheel);
   }, []);
 
+  // Right-click Paste. Windows uses the same image-aware pipeline as Ctrl+V;
+  // macOS keeps the original text-only raw-write behaviour.
+  const pasteIntoPane = useCallback(
+    async (paneId: string, handle: TermHandle) => {
+      // macOS: preserve the previous context-menu behaviour exactly (text only,
+      // raw PTY write). The image/file pipeline is a Windows fix.
+      if (!tui.isWin) {
+        const text = await tui.clipboardRead();
+        if (!text) return;
+        if (tui.dataLooksLikeSubmit(text)) {
+          noticeUserStartedChat(paneId);
+        } else {
+          noticeUserComposing(paneId);
+        }
+        void tui.write(paneId, text);
+        return;
+      }
+      const s = useAppStore.getState();
+      const pane = s.panes[paneId];
+      if (!pane) return;
+      const caps = s.tools.find((t) => t.id === pane.cliId)?.capabilities;
+      if (caps?.nativeImagePaste) {
+        const hasImage = await tui.clipboardPrepareImagePaste();
+        if (hasImage) {
+          // The CLI reads the clipboard itself (Ctrl+V).
+          void tui.write(paneId, "\x16");
+          return;
+        }
+        // Copied image *file* (Explorer): paste the path.
+        const fileRef = await tui
+          .clipboardImageRef({ allowHtml: false })
+          .catch(() => null);
+        if (fileRef) {
+          handle.paste(fileRef);
+          return;
+        }
+        void tui.write(paneId, "\x16");
+        return;
+      }
+
+      let image: string | null = null;
+      try {
+        image = await tui.clipboardImageRef({ allowHtml: false });
+      } catch {
+        image = null;
+      }
+      if (image) {
+        handle.paste(image);
+        return;
+      }
+
+      let text = "";
+      try {
+        text = await tui.clipboardRead();
+      } catch {
+        text = "";
+      }
+      if (text) {
+        handle.paste(text);
+        return;
+      }
+
+      try {
+        const htmlImage = await tui.clipboardImageRef({ allowHtml: true });
+        if (htmlImage) handle.paste(htmlImage);
+      } catch {
+        /* nothing pasteable */
+      }
+    },
+    [noticeUserComposing, noticeUserStartedChat]
+  );
+
   const onCtxAction = useCallback(
     async (action: "copy" | "paste" | "delete" | "selectAll") => {
       const menu = ctxMenu;
@@ -1057,15 +1129,7 @@ export default function App() {
       if (action === "copy") {
         void tui.clipboardWrite(handle.getSelection());
       } else if (action === "paste") {
-        const text = await tui.clipboardRead();
-        if (text) {
-          if (tui.dataLooksLikeSubmit(text)) {
-            noticeUserStartedChat(menu.paneId);
-          } else {
-            noticeUserComposing(menu.paneId);
-          }
-          void tui.write(menu.paneId, text);
-        }
+        await pasteIntoPane(menu.paneId, handle);
       } else if (action === "delete") {
         const payload = tui.selectionDeletePayload(handle.getSelection());
         handle.clearSelection();
@@ -1074,7 +1138,7 @@ export default function App() {
         handle.selectAll();
       }
     },
-    [ctxMenu, noticeUserComposing, noticeUserStartedChat]
+    [ctxMenu, pasteIntoPane]
   );
 
   // Boot: prefs + CLI list + restore layout

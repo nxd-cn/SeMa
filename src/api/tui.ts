@@ -362,6 +362,14 @@ export const tui = {
     invoke<string | null>("clipboard_image_ref", {
       allowHtml: opts?.allowHtml ?? true,
     }),
+  /**
+   * Native-image-paste CLIs read the clipboard themselves, but Windows
+   * screenshot tools often publish only CF_DIB / CF_BITMAP. This normalizes
+   * such clipboards to PNG + DIBV5 so the CLI's reader can decode them, and
+   * reports whether the clipboard currently holds a readable image.
+   */
+  clipboardPrepareImagePaste: (): Promise<boolean> =>
+    invoke<boolean>("clipboard_prepare_image_paste").catch(() => false),
   clipboardAction: (
     ev: KeyboardEvent,
     hasSelection: boolean,

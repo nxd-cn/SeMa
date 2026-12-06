@@ -3482,6 +3482,7 @@ version = "0.1.0"
 dependencies = [
  "arboard",
  "base64 0.22.1",
+ "clipboard-win",
  "dirs",
  "ed25519-dalek",
  "image",

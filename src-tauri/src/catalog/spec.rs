@@ -166,8 +166,8 @@ pub struct Capabilities {
     /// The CLI binds its own "paste image from clipboard" key and reads the
     /// system clipboard bitmap itself (save temp file → `[image #1]`).
     ///
-    /// When true, the frontend must **let the paste keystroke through to the
-    /// PTY** instead of reading the clipboard and writing a path: these TUIs
+    /// When true, the frontend must **forward the paste key to the PTY**
+    /// instead of reading the clipboard and writing a path: these TUIs
     /// intercept the key, call their own clipboard reader, save a temp file and
     /// insert that path. A path we synthesize is never seen by them.
     ///

@@ -166,6 +166,7 @@ pub fn run() {
             commands::session_write,
             commands::session_resize,
             commands::clipboard_image_ref,
+            commands::clipboard_prepare_image_paste,
             commands::frontend_log,
             commands::git_branch,
             commands::read_text_file,

@@ -117,7 +117,13 @@ pub fn spawn_session(
     let master = pair.master;
     let child = slave
         .spawn_command(cmd)
-        .map_err(|e| format!("spawn failed: {e}"))?;
+        .map_err(|e| {
+            #[cfg(windows)]
+            {
+                log::warn!("spawn {id} failed: file={} args={:?}: {e}", target.file, target.args);
+            }
+            format!("spawn failed: {e}")
+        })?;
     drop(slave);
     let killer = child.clone_killer();
 
@@ -223,9 +229,26 @@ pub fn spawn_session(
     });
 
     // Keep child wait on another thread so we don't zombie.
+    #[cfg(windows)]
+    let id_wait = id.clone();
     thread::spawn(move || {
         let mut child = child;
-        let _ = child.wait();
+        #[cfg(windows)]
+        {
+            match child.wait() {
+                Ok(status) => log::info!(
+                    "session {id_wait} exited: code={} success={}",
+                    status.exit_code(),
+                    status.success()
+                ),
+                Err(e) => log::warn!("session {id_wait} wait failed: {e}"),
+            }
+        }
+        // macOS: keep the previous behaviour (no extra logging).
+        #[cfg(not(windows))]
+        {
+            let _ = child.wait();
+        }
     });
 
     Ok(())

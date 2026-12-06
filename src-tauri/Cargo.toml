@@ -37,7 +37,12 @@ ed25519-dalek = "2"
 base64 = "0.22"
 semver = "1"
 arboard = "3.6"
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "bmp"] }
+
+[target.'cfg(windows)'.dependencies]
+# arboard only reads CF_DIBV5 / PNG; WeChat/Snipaste screenshots are often
+# CF_DIB + CF_BITMAP only. This lets us decode those as a fallback.
+clipboard-win = { version = "5", features = ["std"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

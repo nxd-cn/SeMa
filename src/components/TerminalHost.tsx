@@ -31,6 +31,8 @@ export type TermHandle = {
   clearSelection: () => void;
   hasSelection: () => boolean;
   selectAll: () => void;
+  /** Paste through xterm (bracketed paste + newline normalization). */
+  paste: (text: string) => void;
 };
 
 type Props = {
@@ -268,6 +270,14 @@ export default function TerminalHost({
       clearSelection: () => term.clearSelection(),
       hasSelection: () => term.hasSelection(),
       selectAll: () => term.selectAll(),
+      paste: (text: string) => {
+        if (!text) return;
+        try {
+          term.paste(text);
+        } catch {
+          void tui.write(sessionId, text);
+        }
+      },
     };
     callbacks.current.onTermReady?.(handle);
 
@@ -419,13 +429,42 @@ export default function TerminalHost({
         // CLIs with native image paste (Claude, OpenCode) bind the key, read the
         // system clipboard, save the image to a temp file and insert that path
         // themselves. They never inspect pasted *text*, so a synthesized path is
-        // useless to them — hand the key back to xterm untouched (`return true`)
-        // and let the CLI do the whole job.
-        //
-        // Everything else (Terminal, and any catalog entry without the flag)
-        // gets the address we build: copied file path / web-image URL / temp PNG.
+        // useless to them — deliver the paste key instead. This normalization is
+        // **Windows-only**; macOS keeps the previous behaviour unchanged.
         if (nativeImagePasteRef.current) {
-          return true;
+          // macOS: **unchanged** — leave the key to xterm/WebKit and let the CLI
+          // read the pasteboard itself. All of the CF_DIB/CF_HDROP
+          // normalization below is Windows-only; do not touch the mac path.
+          if (!tui.isWin) return true;
+          ev.preventDefault();
+          ev.stopPropagation();
+          void (async () => {
+            let hasImage = false;
+            try {
+              hasImage = await tui.clipboardPrepareImagePaste();
+            } catch {
+              hasImage = false;
+            }
+            if (hasImage) {
+              void tui.write(sessionId, "\x16");
+              return;
+            }
+            // Copied image *file* (Explorer) has no bitmap formats. Paste its
+            // path instead of an empty ^V.
+            let fileRef: string | null = null;
+            try {
+              fileRef = await tui.clipboardImageRef({ allowHtml: false });
+            } catch {
+              fileRef = null;
+            }
+            if (fileRef) {
+              pasteToSession(fileRef);
+              return;
+            }
+            // Text / unreadable image: the CLI handles Ctrl+V itself, as before.
+            void tui.write(sessionId, "\x16");
+          })();
+          return false;
         }
         ev.preventDefault();
         ev.stopPropagation();
