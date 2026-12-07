@@ -334,6 +334,9 @@ export default function TerminalHost({
       textarea: term.textarea,
       sendLog: imeSendLog,
       send: (text) => writeToSession(text, { skipImeDedupe: true }),
+      // The trailing-duplicate drop targets a WKWebView (macOS) double-send.
+      // Keep it off elsewhere so the Windows input path is unchanged.
+      enableDuplicateDrop: tui.isMac,
       onRecovered: (text) => {
         if (import.meta.env.DEV) {
           console.warn("[ime] recovered dropped commit:", text);
@@ -349,6 +352,10 @@ export default function TerminalHost({
 
     const dataDisp = term.onData((data) => {
       imeSendLog.noteSent(data);
+      // xterm can double-send a directly-committed IME punctuation char
+      // (synchronous `_inputEvent` + `_handleAnyTextareaChanges` diff). Drop
+      // the trailing duplicate so it does not reach the PTY twice.
+      if (imeCommit.shouldDropDuplicate(data)) return;
       writeToSession(data);
     });
 
