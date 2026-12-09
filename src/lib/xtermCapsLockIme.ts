@@ -13,9 +13,11 @@ type DedupeOpts = {
 
 /**
  * Armed for the whole composition + a short tail after compositionend.
- * Drops a second identical onData (or a single "asdasd" burst).
+ * Drops a second identical onData from the CapsLock early-finalize +
+ * compositionend double-send. It never *halves* a single commit: a genuine
+ * doubled word (看看, 试试…) must pass through unchanged.
  */
-function createCompositionCommitDedupe(opts?: DedupeOpts) {
+export function createCompositionCommitDedupe(opts?: DedupeOpts) {
   const windowMs = opts?.windowMs ?? 100;
   const now = opts?.now ?? (() => performance.now());
   let live = false;
@@ -29,22 +31,13 @@ function createCompositionCommitDedupe(opts?: DedupeOpts) {
       first = null;
       return data;
     }
-    if (data.length >= 2 && data.length % 2 === 0) {
-      const half = data.slice(0, data.length / 2);
-      if (half.length > 0 && half + half === data) {
-        if (first === null) {
-          first = half;
-          return half;
-        }
-        if (half === first || data === first || data === first + first) {
-          return null;
-        }
-      }
-    }
     if (first === null) {
       first = data;
       return data;
     }
+    // A second identical commit, or a doubled burst of the already-seen
+    // commit, is the CapsLock double-send. Halving a *single* doubled word is
+    // deliberately avoided above — that would corrupt legitimate input.
     if (data === first || data === first + first) return null;
     return data;
   };
